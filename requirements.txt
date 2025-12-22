@@ -1,0 +1,25 @@
+# --- Core backend ---
+fastapi
+uvicorn[standard]
+pydantic
+
+# --- Frontend ---
+streamlit
+requests
+
+# --- RAG / Vector DB ---
+chromadb
+sentence-transformers
+
+# --- Document ingestion ---
+pypdf
+
+# --- OpenAI ---
+openai
+
+# --- Instructor ---
+instructor
+
+# --- Utilities ---
+python-dotenv
+tqdm
