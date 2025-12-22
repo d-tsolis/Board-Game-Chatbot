@@ -13,3 +13,11 @@ venv/
 
 # OS files
 .DS_Store
+
+
+# Data Chroma DB folder
+data/chroma/
+
+
+# Editor
+.vscode/
