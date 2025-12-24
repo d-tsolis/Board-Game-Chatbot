@@ -9,8 +9,9 @@ from pathlib import Path
 
 from ingestion.chunking import chunk_pages
 from ingestion.embeddings import embed_texts
-from ingestion.settings import CHUNK_OVERLAP, CHUNK_SIZE, RAW_UNMATCHED_DIR
+from ingestion.settings import CHROMA_DIR, CHUNK_OVERLAP, CHUNK_SIZE, RAW_UNMATCHED_DIR
 from ingestion.sources.pdf_rules import load_all_rule_pdfs
+from ingestion.sources.umdb_stub import load_umdb_pages
 from ingestion.vectorstore import count, reset_collection, upsert_chunks
 
 # Configure logging
@@ -19,6 +20,10 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+# Derive project root (repo root) for UMDB cache directory
+_project_root = Path(__file__).parent.parent.resolve()
+UMDB_CACHE_DIR = _project_root / "data" / "raw" / "unmatched" / "umdb"
 
 
 def print_sample_chunks(chunks, num_samples: int = 3):
@@ -73,22 +78,58 @@ def main():
         action="store_true",
         help="Print 3 sample chunks (metadata + first 200 chars) before embedding",
     )
+    parser.add_argument(
+        "--with-umdb",
+        action="store_true",
+        help="Include UMDB pages in ingestion",
+    )
+    parser.add_argument(
+        "--refresh-umdb",
+        action="store_true",
+        help="Force API fetch before loading UMDB pages (implies --with-umdb)",
+    )
     
     args = parser.parse_args()
     
-    # Step 1: Load PDF pages
+    # If --refresh-umdb is given, it implies --with-umdb
+    if args.refresh_umdb:
+        args.with_umdb = True
+    
+    # Skip if already ingested (unless dry-run or reset)
+    if not args.dry_run:
+        if not args.reset and CHROMA_DIR.exists() and any(CHROMA_DIR.iterdir()):
+            logger.info(f"Chroma directory already exists and is non-empty at {CHROMA_DIR}. Skipping ingestion (pass --reset to rebuild).")
+            return
+    
+    # Step 1: Load pages
     logger.info(f"Loading PDFs from: {RAW_UNMATCHED_DIR}")
-    all_pages = load_all_rule_pdfs(RAW_UNMATCHED_DIR)
+    pdf_pages = load_all_rule_pdfs(RAW_UNMATCHED_DIR)
+    
+    # Load UMDB pages if requested
+    umdb_pages = []
+    if args.with_umdb or args.refresh_umdb:
+        logger.info(f"Loading UMDB pages from cache: {UMDB_CACHE_DIR}")
+        umdb_pages = load_umdb_pages(UMDB_CACHE_DIR, refresh=args.refresh_umdb)
+    
+    # Combine pages
+    all_pages = pdf_pages + umdb_pages
     
     if not all_pages:
         logger.warning("No pages loaded. Exiting.")
         return
     
-    # Count unique PDFs
-    unique_pdfs = set(page["source_name"] for page in all_pages)
-    logger.info(f"Loaded {len(unique_pdfs)} PDF(s) with {len(all_pages)} total page(s)")
+    # Count and log separately
+    unique_pdfs = set(page["source_name"] for page in pdf_pages)
+    logger.info(f"Loaded {len(unique_pdfs)} PDF(s) with {len(pdf_pages)} PDF page(s)")
     
-    # Apply page limit if specified
+    if umdb_pages:
+        umdb_card_pages = [p for p in umdb_pages if p["source_name"] == "UMDB /api/db/cards (cached)"]
+        umdb_set_pages = [p for p in umdb_pages if p["source_name"] == "UMDB /api/db/sets (cached)"]
+        logger.info(f"Loaded {len(umdb_pages)} UMDB page(s) ({len(umdb_card_pages)} cards, {len(umdb_set_pages)} sets)")
+    
+    logger.info(f"Total pages: {len(all_pages)}")
+    
+    # Apply page limit if specified (after combining sources)
     if args.limit_pages is not None:
         original_count = len(all_pages)
         all_pages = all_pages[:args.limit_pages]
@@ -114,7 +155,12 @@ def main():
         logger.info("\n=== DRY RUN MODE ===")
         logger.info(f"Summary:")
         logger.info(f"  PDFs loaded: {len(unique_pdfs)}")
-        logger.info(f"  Pages loaded: {len(all_pages)}")
+        logger.info(f"  PDF pages loaded: {len(pdf_pages)}")
+        if umdb_pages:
+            umdb_card_pages = [p for p in umdb_pages if p["source_name"] == "UMDB /api/db/cards (cached)"]
+            umdb_set_pages = [p for p in umdb_pages if p["source_name"] == "UMDB /api/db/sets (cached)"]
+            logger.info(f"  UMDB pages loaded: {len(umdb_pages)} ({len(umdb_card_pages)} cards, {len(umdb_set_pages)} sets)")
+        logger.info(f"  Total pages loaded: {len(all_pages)}")
         logger.info(f"  Chunks created: {len(chunks)}")
         logger.info("Dry run complete. No embeddings or database writes performed.")
         return
@@ -139,13 +185,15 @@ def main():
     logger.info(f"\n=== Ingestion Complete ===")
     logger.info(f"Summary:")
     logger.info(f"  PDFs loaded: {len(unique_pdfs)}")
-    logger.info(f"  Pages loaded: {len(all_pages)}")
+    logger.info(f"  PDF pages loaded: {len(pdf_pages)}")
+    if umdb_pages:
+        umdb_card_pages = [p for p in umdb_pages if p["source_name"] == "UMDB /api/db/cards (cached)"]
+        umdb_set_pages = [p for p in umdb_pages if p["source_name"] == "UMDB /api/db/sets (cached)"]
+        logger.info(f"  UMDB pages loaded: {len(umdb_pages)} ({len(umdb_card_pages)} cards, {len(umdb_set_pages)} sets)")
+    logger.info(f"  Total pages loaded: {len(all_pages)}")
     logger.info(f"  Chunks created: {len(chunks)}")
     logger.info(f"  Chunks embedded: {len(embeddings)}")
     logger.info(f"  Final collection count: {final_count}")
-
-
-# TODO: Implement UMDB ingestion here (not in MVP scope)
 
 
 if __name__ == "__main__":

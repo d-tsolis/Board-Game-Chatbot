@@ -23,8 +23,3 @@ instructor
 # --- Utilities ---
 python-dotenv
 tqdm
-
-
-# Editor
-.vscode/
-

@@ -19,5 +19,9 @@ venv/
 data/chroma/
 
 
+# UMDB API cache
+data/raw/unmatched/umdb/
+
+
 # Editor
 .vscode/

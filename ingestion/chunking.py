@@ -1,6 +1,9 @@
 """Text chunking for the ingestion pipeline (MVP)."""
 
-from ingestion.models import DocumentChunk, make_chunk_id
+import hashlib
+import re
+
+from ingestion.models import DocumentChunk
 
 
 def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
@@ -97,24 +100,48 @@ def chunk_pages(
     """
     all_chunks = []
     
-    for page in pages:
+    for index_in_pages, page in enumerate(pages):
         source_name = page["source_name"]
         page_number = page["page_number"]
         text = page["text"]
         
+        # Determine if this is a UMDB page
+        is_umdb = (page_number == 0) or str(source_name).startswith("UMDB ")
+        
+        # Extract page_key based on page type
+        if is_umdb:
+            # Extract stable page_key from the first line of page text
+            first_line = text.split("\n")[0] if text else ""
+            # Look for pattern: [UMDB_CARD id=umdb:card:<slug> slug=...] or [UMDB_SET id=umdb:set:<slug> slug=...]
+            match = re.search(r'id=([^\s\]]+)', first_line)
+            if match:
+                page_key = f"umdb:{match.group(1)}"
+            else:
+                # Fallback if parsing fails
+                page_key = f"umdb:{source_name}:idx:{index_in_pages}"
+        else:
+            page_key = f"pdf:{source_name}:{page_number}"
+        
         # Chunk the page text
-        text_chunks = chunk_text(text, chunk_size, overlap)
+        if is_umdb:
+            # For UMDB pages, each page becomes exactly one chunk (no splitting, no overlap)
+            text_chunks = [text] if text and text.strip() else []
+        else:
+            text_chunks = chunk_text(text, chunk_size, overlap)
         
         # Create DocumentChunk for each text chunk
         for chunk_index, chunk_text_content in enumerate(text_chunks):
-            chunk_id = make_chunk_id(source_name, page_number, chunk_index)
+            # Generate chunk ID from page_key + chunk_index
+            base = f"{page_key}:{chunk_index}"
+            chunk_id = "chunk_" + hashlib.sha1(base.encode("utf-8")).hexdigest()[:12]
             
             metadata = {
-                "source_type": "pdf",
+                "source_type": "umdb" if is_umdb else "pdf",
                 "source_name": source_name,
                 "page": page_number,
                 "chunk_index": chunk_index,
                 "game": game,
+                "page_key": page_key,  # Include for debugging
             }
             
             chunk = DocumentChunk(
@@ -124,6 +151,23 @@ def chunk_pages(
             )
             
             all_chunks.append(chunk)
+    
+    # Duplicate ID guard: check for collisions before returning
+    ids = [c.id for c in all_chunks]
+    if len(ids) != len(set(ids)):
+        # Find duplicates
+        seen = set()
+        duplicates = []
+        for id_val in ids:
+            if id_val in seen:
+                if id_val not in duplicates:
+                    duplicates.append(id_val)
+            else:
+                seen.add(id_val)
+        raise ValueError(
+            f"Duplicate chunk IDs detected! Found {len(duplicates)} duplicate ID(s). "
+            f"First few duplicates: {duplicates[:5]}"
+        )
     
     return all_chunks
 
