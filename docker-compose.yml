@@ -21,3 +21,17 @@ services:
     depends_on:
       ingest:
         condition: service_completed_successfully
+
+  ui:
+    build: .
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      - API_BASE_URL=http://api:8000
+    volumes:
+      - ./data:/app/data
+    command: streamlit run ui/streamlit_app.py --server.port=8501 --server.address=0.0.0.0
+    depends_on:
+      - api

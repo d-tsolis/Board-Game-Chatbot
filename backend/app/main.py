@@ -176,6 +176,30 @@ def ask_question(request: AskRequest) -> AskResponse:
             citations=citations
         )
         
+        # Map response citations back to full Citation objects from retrieve()
+        # Create a mapping from chunk_id (normalized) to full Citation object
+        citations_by_chunk_id = {
+            c.chunk_id.strip(): c 
+            for c in citations 
+            if c.chunk_id and c.chunk_id.strip()
+        }
+        
+        # Replace LLM-generated citations with full Citation objects from retrieve()
+        full_citations = []
+        for citation in response.citations:
+            if citation.chunk_id:
+                normalized_chunk_id = citation.chunk_id.strip()
+                if normalized_chunk_id in citations_by_chunk_id:
+                    full_citations.append(citations_by_chunk_id[normalized_chunk_id])
+                else:
+                    # Fallback: use the citation as-is if not found (shouldn't happen normally)
+                    full_citations.append(citation)
+            else:
+                # Keep citations without chunk_id (shouldn't happen normally, but preserve behavior)
+                full_citations.append(citation)
+        
+        response.citations = full_citations
+        
         # Rule B: Validate response strictly after LLM call
         # Check if answer is not "I don't know" (using robust detection) and not empty
         answer_is_valid = (

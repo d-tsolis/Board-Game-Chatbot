@@ -9,6 +9,8 @@
 
 ### Setup Steps
 
+**Note:** All Docker commands must be run from the root of the cloned repository.
+
 1. **Clone the repository**
    ```bash
    git clone <repository-url>
@@ -35,7 +37,8 @@
    - Build the Docker images
    - Run ingestion automatically on first startup (fetches UMDB data from the Unmatched API)
    - Build the vector database (Chroma) locally in `data/chroma/`
-   - Start the API service on port 8000
+   - Start the FastAPI backend service on port 8000
+   - Start the Streamlit UI on port 8501
 
    **Note:** The vector database is built locally and is NOT committed to git. Chroma data is stored in `data/chroma/`.
 
@@ -51,7 +54,16 @@ Expected response:
 {"status":"ok"}
 ```
 
-### Query the API
+### Using the Streamlit UI (Primary Interface)
+
+The Streamlit UI is the main way to interact with and test the system. After running `docker compose up --build`, the UI becomes available at **http://localhost:8501**.
+
+The UI allows you to:
+- Ask questions about board games
+- View answers with citations
+- See human-readable citations for the sources used in responses
+
+### Query the API (Optional / Advanced Usage)
 
 ```bash
 curl -X POST http://localhost:8000/ask \

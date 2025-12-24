@@ -12,8 +12,8 @@ class Citation(BaseModel):
 
     source: str = Field(..., description="PDF filename of the source document")
     page: int = Field(..., description="Page number in the source document")
-    chunk_id: str | None = Field(None, description="Optional identifier for the specific chunk")
-    game: str | None = Field(None, description="Optional game identifier (e.g., 'unmatched')")
+    chunk_id: str = Field(..., description="Identifier for the specific chunk")
+    game: str = Field(..., description="Game identifier (e.g., 'unmatched')")
 
 
 class AskRequest(BaseModel):
