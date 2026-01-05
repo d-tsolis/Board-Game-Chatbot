@@ -1,8 +1,6 @@
 """Retrieval service for RAG queries with deck slug detection and priority ordering."""
 
-import re
 import logging
-import json
 from typing import List
 
 from backend.app.providers.embedding_provider import EmbeddingProvider
@@ -11,7 +9,6 @@ from backend.app.schemas import Citation
 from backend.app.settings import DEFAULT_GAME, DEFAULT_TOP_K
 from backend.app.utils import normalize_game_id
 from backend.app.games.base.types import RoutingDecision
-from backend.app.games.unmatched.guardrails import chunk_belongs_to_deck
 
 logger = logging.getLogger(__name__)
 
@@ -68,11 +65,6 @@ class RetrievalService:
         requested_deck_slug = routing.deck_slug
         is_enumeration = routing.is_enumeration
         deck_intent = routing.deck_intent
-        is_unmatched = game == "unmatched"
-        
-        # Special handling for Unmatched deck-scoped enumeration queries
-        # Use metadata-based retrieval instead of similarity search
-        use_metadata_enumeration = is_unmatched and requested_deck_slug and is_enumeration
         
         # If deck slug is detected but no deck intent, treat as normal retrieval
         requested_deck_slug_for_routing = requested_deck_slug if (requested_deck_slug and deck_intent) else None
@@ -80,71 +72,26 @@ class RetrievalService:
         ordered_chunks = None
         is_fallback_case = False
         
-        if use_metadata_enumeration:
-            # Log detected routing
-            logger.info(f"[RETRIEVAL_ENUM] routing: game={game!r}, is_unmatched={is_unmatched}, requested_deck_slug={requested_deck_slug!r}, is_enumeration={is_enumeration}")
-            
-            # Query by metadata: use ONLY source_type (Chroma supports single condition only)
-            where_clause = {"source_type": "umdb"}  # Single condition only (Chroma limitation)
-            chunks = self.vector_store.get_by_metadata(
-                game=game,
-                where=where_clause,
-                limit=1000  # Large enough to get all cards
+        # Delegate to Unmatched adapter for Unmatched-specific logic
+        if game == "unmatched":
+            from backend.app.games.unmatched.retrieval import (
+                execute_metadata_enumeration,
+                postprocess_chunks_unmatched,
             )
             
-            # Log after metadata fetch
-            meta_total = len(chunks)
-            logger.info(f"[RETRIEVAL_ENUM] after_metadata_fetch: meta_total={meta_total}, where={where_clause}")
+            # Special handling for Unmatched deck-scoped enumeration queries
+            # Use metadata-based retrieval instead of similarity search
+            use_metadata_enumeration = requested_deck_slug and is_enumeration
             
-            # Filter by entity_type="card" in Python (additional filtering not done in Chroma)
-            card_chunks = []
-            for chunk in chunks:
-                entity_type = chunk.metadata.get("entity_type")
-                if entity_type == "card":
-                    card_chunks.append(chunk)
-            
-            # Log after filtering to cards
-            cards_only = len(card_chunks)
-            logger.info(f"[RETRIEVAL_ENUM] after_card_filter: cards_only={cards_only}")
-            
-            # Log first 3 card chunks (if any)
-            for i, chunk in enumerate(card_chunks[:3]):
-                chunk_id = chunk.chunk_id
-                metadata_keys = list(chunk.metadata.keys())
-                has_entity_type = "entity_type" in chunk.metadata
-                has_deck_slugs = "deck_slugs" in chunk.metadata
-                deck_slugs = chunk.metadata.get("deck_slugs", None)
-                deck_slugs_type = type(deck_slugs).__name__
-                deck_slugs_preview = str(deck_slugs)[:100] if deck_slugs is not None else "None"
-                logger.info(f"[RETRIEVAL_ENUM] card_chunk_{i+1}: chunk_id={chunk_id}, has_entity_type={has_entity_type}, has_deck_slugs={has_deck_slugs}, deck_slugs_type={deck_slugs_type}, deck_slugs_preview={deck_slugs_preview}")
-            
-            # Filter to ONLY chunks where requested_deck_slug is in deck_slugs metadata
-            deck_chunks = []
-            for chunk in card_chunks:
-                deck_slugs = chunk.metadata.get("deck_slugs", [])
-                # deck_slugs can be a list or a string (Chroma may serialize lists as strings)
-                if isinstance(deck_slugs, str):
-                    # Try to parse as JSON list if it's a string representation
-                    try:
-                        deck_slugs = json.loads(deck_slugs)
-                    except (json.JSONDecodeError, ValueError):
-                        # If parsing fails, treat as single value or empty
-                        deck_slugs = [deck_slugs] if deck_slugs else []
-                
-                if isinstance(deck_slugs, list) and requested_deck_slug in deck_slugs:
-                    deck_chunks.append(chunk)
-            
-            # Log after filtering to deck
-            deck_only = len(deck_chunks)
-            logger.info(f"[RETRIEVAL_ENUM] after_deck_filter: deck_only={deck_only}")
-            
-            # Safety fallback: if metadata-based enumeration finds zero chunks, fall back to vector search
-            if deck_chunks:
-                ordered_chunks = deck_chunks
-            else:
-                logger.info(f"[RETRIEVAL_ENUM] fallback_to_vector=True")
-                is_fallback_case = True
-                # ordered_chunks remains None, will trigger standard retrieval below
+            if use_metadata_enumeration:
+                deck_chunks, is_fallback_case = execute_metadata_enumeration(
+                    self.vector_store,
+                    game,
+                    requested_deck_slug,
+                    is_enumeration,
+                )
+                if deck_chunks:
+                    ordered_chunks = deck_chunks
         
         if ordered_chunks is None:
             # Standard retrieval logic for non-enumeration or non-Unmatched queries
@@ -188,61 +135,18 @@ class RetrievalService:
             if not chunks:
                 return [], []
             
-            # Apply priority-based source ordering
-            ordered_chunks = []
-            
-            if requested_deck_slug_for_routing:
-                # Deck-scoped: prioritize deck-matching UMDB chunks, then up to 10 non-UMDB chunks
-                deck_matching_chunks = []
-                non_umdb_chunks = []
-                
-                for chunk in chunks:
-                    source_type = chunk.metadata.get("source_type", "")
-                    source_name = chunk.metadata.get("source_name") or chunk.metadata.get("source") or ""
-                    
-                    # Check if this is a UMDB chunk
-                    is_umdb = (source_type == "umdb") or (str(source_name).startswith("UMDB "))
-                    
-                    if is_umdb:
-                        # Check if chunk matches requested deck slug using robust helper
-                        if chunk_belongs_to_deck(chunk.text, requested_deck_slug_for_routing):
-                            deck_matching_chunks.append(chunk)
-                    else:
-                        # Collect non-UMDB chunks (PDFs, etc.)
-                        non_umdb_chunks.append(chunk)
-                
-                # Deck-scoped ordering: prefer deck-matching chunks, but fallback to PDFs if no deck matches
-                if deck_matching_chunks:
-                    ordered_chunks = deck_matching_chunks + non_umdb_chunks[:10]
-                else:
-                    # Fallback to PDFs/non-UMDB chunks (rules) if present, otherwise fallback to original chunks
-                    if non_umdb_chunks:
-                        ordered_chunks = non_umdb_chunks[:top_k]
-                    else:
-                        ordered_chunks = chunks
-            
-            elif is_enumeration:
-                # Enumeration: prefer UMDB chunks first, then PDFs (up to 10)
-                umdb_chunks = []
-                pdf_chunks = []
-                
-                for chunk in chunks:
-                    source_type = chunk.metadata.get("source_type", "")
-                    source_name = chunk.metadata.get("source_name") or chunk.metadata.get("source") or ""
-                    
-                    # Check if this is a UMDB chunk
-                    is_umdb = (source_type == "umdb") or (str(source_name).startswith("UMDB "))
-                    
-                    if is_umdb:
-                        umdb_chunks.append(chunk)
-                    else:
-                        # Assume non-UMDB are PDFs/rules
-                        pdf_chunks.append(chunk)
-                
-                # Build final ordered list: UMDB chunks first, then up to 10 PDFs
-                ordered_chunks = umdb_chunks + pdf_chunks[:10]
+            # Apply game-specific post-processing if needed
+            if game == "unmatched":
+                from backend.app.games.unmatched.retrieval import postprocess_chunks_unmatched
+                ordered_chunks = postprocess_chunks_unmatched(
+                    chunks,
+                    requested_deck_slug,
+                    deck_intent,
+                    is_enumeration,
+                    top_k,
+                )
             else:
-                # Default: use original order
+                # Default: use original order for non-Unmatched games
                 ordered_chunks = chunks
         
         # Filter by game and build citations

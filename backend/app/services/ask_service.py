@@ -70,52 +70,6 @@ def detect_totals_intent(question: str) -> bool:
     return any(keyword in question_lower for keyword in totals_keywords)
 
 
-def build_chunk_id_to_text_mapping(chunks: List[RetrievedChunk]) -> dict[str, str]:
-    """
-    Build mapping from chunk_id -> doc_text from RetrievedChunk objects.
-    
-    Args:
-        chunks: List of RetrievedChunk objects
-        
-    Returns:
-        Dictionary mapping chunk_id to text content
-    """
-    return {chunk.chunk_id: chunk.text for chunk in chunks}
-
-
-def compute_total_discard_effects(chunk_map: dict[str, str], cited_chunk_ids: list[str]) -> int | None:
-    """
-    Compute total discard effects across cited chunks.
-    
-    For each cited chunk:
-    - Parse "Quantity in deck: (\d+)" (default to 1 if missing)
-    - Parse "discards (\d+) card" (case-insensitive, default to 0 if missing)
-    - Sum quantity * discard_amount
-    
-    Returns:
-        Total discard effects, or None if parsing fails for all cited chunks (i.e., none found in chunk_map)
-    """
-    total = 0
-    found_any_chunk = False
-    
-    for chunk_id in cited_chunk_ids:
-        if chunk_id not in chunk_map:
-            continue
-        
-        found_any_chunk = True
-        doc_text = chunk_map[chunk_id]
-        
-        # Parse quantity in deck (default to 1)
-        quantity_match = re.search(r"Quantity in deck:\s*(\d+)", doc_text, re.IGNORECASE)
-        quantity = int(quantity_match.group(1)) if quantity_match else 1
-        
-        # Parse discard amount (default to 0)
-        discard_match = re.search(r"discards\s+(\d+)\s+card", doc_text, re.IGNORECASE)
-        discard_amount = int(discard_match.group(1)) if discard_match else 0
-        
-        total += quantity * discard_amount
-    
-    return total if found_any_chunk else None
 
 
 class AskService:
@@ -347,22 +301,16 @@ class AskService:
                     confidence=0.0
                 )
         
-        # 5) Total across deck post-processor
-        if (
-            detect_totals_intent(request.question) and
-            not is_idont_know_response(response.answer) and
-            response.citations
-        ):
-            chunk_map = build_chunk_id_to_text_mapping(chunks)
-            cited_chunk_ids = [
-                c.chunk_id.strip()
-                for c in response.citations
-                if c.chunk_id and c.chunk_id.strip()
-            ]
-            
-            total = compute_total_discard_effects(chunk_map, cited_chunk_ids)
-            if total is not None:
-                response.answer += f"\nTotal discard effects across the deck (counting all copies): {total}."
+        # 5) Game-specific post-processing via adapter
+        response = adapter.postprocess(
+            question=request.question,
+            response=response,
+            chunks=chunks,
+            citations=citations,
+            routing=routing,
+            detect_totals_intent_func=detect_totals_intent,
+            is_idont_know_response_func=is_idont_know_response,
+        )
         
         logger.info(f"[{request_id}] Request completed successfully")
         return response

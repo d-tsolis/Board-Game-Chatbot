@@ -12,6 +12,7 @@ from backend.app.games.unmatched.routing import (
     is_enumeration_question,
 )
 from backend.app.games.unmatched.retrieval import build_retrieval_plan
+from backend.app.games.unmatched.postprocess import unmatched_apply_totals_postprocess
 from backend.app.storage.vector_store import RetrievedChunk
 from backend.app.utils import normalize_game_id
 
@@ -110,4 +111,53 @@ class UnmatchedAdapter(BaseGameAdapter):
             response=response,
             chunks=chunks,
         )
+    
+    def postprocess(
+        self,
+        question: str,
+        response: AskResponse,
+        chunks: List[RetrievedChunk],
+        citations: List[Citation],
+        routing: RoutingDecision,
+        detect_totals_intent_func,
+        is_idont_know_response_func,
+    ) -> AskResponse:
+        """
+        Post-process the response after LLM generation.
+        
+        Applies Unmatched-specific totals post-processing for deck-wide totals questions.
+        
+        Args:
+            question: The user's question
+            response: The AskResponse from the LLM
+            chunks: List of RetrievedChunk objects used for context
+            citations: List of Citation objects from retrieval
+            routing: RoutingDecision from route() method
+            detect_totals_intent_func: Function to detect totals intent (from core)
+            is_idont_know_response_func: Function to check if response is "I don't know" (from core)
+            
+        Returns:
+            Processed AskResponse with totals appended if applicable
+        """
+        return unmatched_apply_totals_postprocess(
+            question=question,
+            response=response,
+            chunks=chunks,
+            citations=citations,
+            routing=routing,
+            detect_totals_intent_func=detect_totals_intent_func,
+            is_idont_know_response_func=is_idont_know_response_func,
+        )
+    
+    def get_prompt_template(self, game: str) -> str:
+        """
+        Get the prompt template path for Unmatched game.
+        
+        Args:
+            game: Game identifier (normalized, should be "unmatched")
+            
+        Returns:
+            Template path relative to templates directory: "unmatched/full_prompt.j2"
+        """
+        return "unmatched/full_prompt.j2"
 

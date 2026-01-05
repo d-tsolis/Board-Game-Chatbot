@@ -9,7 +9,6 @@ _PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 # Data directory paths
 DATA_DIR = _PROJECT_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
-RAW_UNMATCHED_DIR = RAW_DIR / "unmatched"
 CHROMA_DIR = DATA_DIR / "chroma"
 
 # Chroma vector store configuration (MVP)

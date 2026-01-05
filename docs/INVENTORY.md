@@ -29,20 +29,20 @@
 3. **Service Orchestration** → `backend/app/services/ask_service.py` → `AskService.handle_ask()`:
    - Get game adapter via `get_adapter()` → `adapter.route()` → `RoutingDecision` (deck_slug, deck_intent, is_enumeration)
    - Build retrieval plan via `adapter.build_retrieval_plan()` → `RetrievalPlan`
-   - Execute plan via `retrieval_engine.execute()` → (chunks, citations)
+   - Execute plan via `retrieval_engine.execute(plan)` → (chunks, citations)
    - Pre-LLM gate: empty chunks/citeable ids → return "I don't know"
-   - Render prompt via `render_system_prompt()` (Jinja2)
+   - Render prompt via `render_system_prompt()` → adapter chooses template via `adapter.get_prompt_template()` (renderer is generic; adapter selects game-specific template)
    - LLM call via `answer_question()` → `AskResponse`
    - Map citations back to full Citation objects (normalize chunk_id by stripping)
    - Post-LLM validation via `adapter.post_llm_validate()` (game-specific guardrails)
    - Core citation integrity: cited chunk_ids must be in allowed_chunk_ids
-   - Post-process via `adapter.postprocess()` (optional)
+   - Post-process via `adapter.postprocess()` (optional, e.g., totals postprocess for Unmatched)
    - Return `AskResponse`
 
 4. **Game Adapter Routing**:
    - Base: `backend/app/games/base/adapter.py` (`BaseGameAdapter`)
    - Unmatched: `backend/app/games/unmatched/adapter.py` (`UnmatchedAdapter`)
-   - Methods: `route()`, `build_retrieval_plan()`, `post_llm_validate()`, `postprocess()`
+   - Methods: `route()`, `build_retrieval_plan()`, `get_prompt_template()`, `post_llm_validate()`, `postprocess()`
 
 5. **Deck Intent Gating (New Logic)**:
    - File: `backend/app/games/unmatched/routing.py` → `has_deck_intent()`
@@ -67,13 +67,18 @@
 
 9. **Validation Gates**:
    - Pre-LLM: empty chunks/citeable ids → "I don't know"
-   - Post-LLM: `adapter.post_llm_validate()` → core citation integrity → answer validity → deduplication → enumeration evidence → totals post-processor
+   - Post-LLM: `adapter.post_llm_validate()` → core citation integrity → answer validity → deduplication → enumeration evidence → `adapter.postprocess()` (totals postprocess for Unmatched)
 
-10. **Unmatched Deck-Scope Guardrail (New Logic)**:
+10. **Unmatched Deck-Scope Guardrail**:
     - File: `backend/app/games/unmatched/guardrails.py` → `unmatched_deck_scope_guardrail()`
     - Applies only when `deck_intent=True` AND `deck_slug` present
     - Validates only UMDB/deck-header chunks (checks "Deck/Hero" header or UMDB source); does NOT block PDF/FAQ chunks
     - Result: Rules questions answered from PDFs are allowed again (regression fixed)
+
+11. **Unmatched Totals Postprocess**:
+    - File: `backend/app/games/unmatched/postprocess.py` → `unmatched_apply_totals_postprocess()`
+    - Applied via `adapter.postprocess()` hook
+    - Computes total discard effects across cited chunks for deck-wide totals questions
 
 ### Architecture Layers
 
@@ -83,15 +88,33 @@
 4. **Provider** → `EmbeddingProvider` (wraps embedding functionality)
 5. **Storage** → `VectorStore` interface, `ChromaVectorStore` implementation
 6. **LLM** → OpenAI + Instructor, structured output
-7. **Prompt** → Jinja2 templates (game-specific)
+7. **Prompt** → Jinja2 templates (game-specific, adapter chooses template via `get_prompt_template()`)
 
 ### Ingestion Lifecycle
 
-1. **Source Loading**: PDFs (`ingestion/sources/pdf_rules.py`), UMDB (`ingestion/sources/umdb_stub.py`)
-2. **Chunking**: `ingestion/chunking.py` → PDFs: paragraph-aware splitting; UMDB: one chunk per page
-3. **Embedding**: `ingestion/embeddings.py` → `sentence-transformers/all-MiniLM-L6-v2`
-4. **Persistence**: `ingestion/vectorstore.py` → Chroma upsert
-5. **Runner**: `ingestion/ingest.py` → orchestrates pipeline
+1. **Entrypoint**: `ingestion/ingest.py` → Generic orchestrator that delegates to game-specific adapters
+   - Resolves game adapter via `_get_game_adapter()` → `ingestion/games/{game}/ingest.py`
+   - Calls `adapter.ingest_sources()` to load game-specific sources
+   - Orchestrates generic pipeline: chunking → embedding → vector upsert
+
+2. **Generic Components** (`ingestion/`):
+   - **PDF Loading**: `ingestion/sources/pdf_rules.py` → Generic PDF extraction
+   - **Chunking**: `ingestion/chunking.py` → Generic paragraph-aware chunking (delegates to game-specific chunking if available)
+   - **Embedding**: `ingestion/embeddings.py` → `sentence-transformers/all-MiniLM-L6-v2`
+   - **Vector Store**: `ingestion/vectorstore.py` → Chroma client/collection management
+   - **Settings**: `ingestion/settings.py` → Generic configuration (CHROMA_DIR, CHUNK_SIZE, etc.)
+
+3. **Unmatched-Specific** (`ingestion/games/unmatched/`):
+   - **Source Loading**: `ingestion/games/unmatched/ingest.py` → `ingest_sources()` loads PDFs from `data/raw/unmatched/` and optionally UMDB from cache
+   - **UMDB Fetch/Cache**: `ingestion/games/unmatched/umdb_ingest.py` → UMDB API fetch and caching logic
+   - **UMDB Formatting**: `ingestion/games/unmatched/umdb_ingest.py` → Formats UMDB data into page dicts
+   - **Chunking**: `ingestion/games/unmatched/chunking.py` → Unmatched-specific chunking (handles UMDB metadata extraction)
+   - **Settings**: `ingestion/games/unmatched/settings.py` → `RAW_UNMATCHED_DIR = data/raw/unmatched`
+
+4. **Filesystem Paths**:
+   - Raw Unmatched PDFs: `data/raw/unmatched/*.pdf`
+   - UMDB cache: `data/raw/unmatched/umdb/`
+   - Chroma DB: `data/chroma/`
 
 ---
 
@@ -159,20 +182,30 @@ class AskResponse(BaseModel):
 - `backend/app/games/unmatched/routing.py` - Deck slug/intent detection
 - `backend/app/games/unmatched/retrieval.py` - Retrieval plan building
 - `backend/app/games/unmatched/guardrails.py` - Deck-scope guardrail
+- `backend/app/games/unmatched/postprocess.py` - Totals postprocess
 
 ### Storage
 - `backend/app/storage/vector_store.py` - VectorStore interface
 - `backend/app/storage/chroma_vector_store.py` - Chroma implementation
 
 ### Ingestion
-- `ingestion/ingest.py` - Main runner
-- `ingestion/chunking.py` - Text chunking
-- `ingestion/embeddings.py` - Embedding model
-- `ingestion/vectorstore.py` - Chroma client/collection
+- **Generic** (`ingestion/`):
+  - `ingestion/ingest.py` - Generic entrypoint/orchestrator
+  - `ingestion/chunking.py` - Generic text chunking (delegates to game-specific if available)
+  - `ingestion/embeddings.py` - Embedding model
+  - `ingestion/vectorstore.py` - Chroma client/collection
+  - `ingestion/settings.py` - Generic configuration
+  - `ingestion/sources/pdf_rules.py` - Generic PDF loading
+- **Unmatched-Specific** (`ingestion/games/unmatched/`):
+  - `ingestion/games/unmatched/ingest.py` - UMDB fetch/cache/formatting + source loading
+  - `ingestion/games/unmatched/umdb_ingest.py` - UMDB API fetch and formatting
+  - `ingestion/games/unmatched/chunking.py` - Unmatched-specific chunking + metadata extraction
+  - `ingestion/games/unmatched/settings.py` - Unmatched paths (RAW_UNMATCHED_DIR)
 
 ### Testing
-- `tests/core/` - Core tests (intended layout)
-- `tests/games/unmatched/` - Unmatched-specific tests
+- `tests/core/` - Core tests (adapter boundaries, smoke tests)
+- `tests/games/unmatched/` - Unmatched-specific tests (routing, guardrails, ingestion, etc.)
+- Execution: `python -m pytest`
 
 ---
 

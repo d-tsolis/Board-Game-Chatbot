@@ -125,49 +125,4 @@ def load_all_rule_pdfs(input_dir: Path) -> list[dict]:
     return all_pages
 
 
-if __name__ == "__main__":
-    # Smoke test for PDF loading functionality
-    from collections import defaultdict
-    
-    from ingestion.settings import RAW_UNMATCHED_DIR
-    
-    logging.basicConfig(level=logging.INFO)
-    
-    print(f"Loading PDFs from: {RAW_UNMATCHED_DIR}")
-    pages = load_all_rule_pdfs(RAW_UNMATCHED_DIR)
-    
-    print(f"\nTotal pages loaded: {len(pages)}")
-    
-    # Group pages by source_name
-    pages_by_source = defaultdict(list)
-    for page in pages:
-        pages_by_source[page["source_name"]].append(page)
-    
-    # Sort sources for consistent output
-    sorted_sources = sorted(pages_by_source.keys())
-    
-    # Print details for each PDF
-    for source_name in sorted_sources:
-        source_pages = sorted(pages_by_source[source_name], key=lambda p: p["page_number"])
-        num_pages = len(source_pages)
-        
-        print(f"\nPDF={source_name}, pages={num_pages}")
-        
-        # Show pages 1, 2, and 3 if present
-        for page_num in [1, 2, 3]:
-            # Find page with this page_number
-            page = next((p for p in source_pages if p["page_number"] == page_num), None)
-            
-            if page is None:
-                continue
-            
-            print(f"  PDF={source_name}, page={page_num}")
-            
-            if page["text"]:
-                print(f"  {page['text'][:300]}")
-            else:
-                print("  [EMPTY]")
-        
-        # Blank line between PDFs
-        print()
 

@@ -28,7 +28,7 @@ class RetrievalPlan:
     """Plan for executing retrieval queries."""
     
     queries: List[QuerySpec]  # List of queries to execute
-    ordering_preference: Literal["prefer_umdb", "prefer_pdf", "deck_match_first", "none"] = "none"
+    ordering_preference: Literal["none"] | str = "none"  # Generic ordering preference (game-specific values handled by adapters)
     deck_slug: str | None = None  # Optional deck slug for deck-matching ordering
     post_filter: dict | None = None  # Optional post-query filtering (e.g., entity_type="card")
 

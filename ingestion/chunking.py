@@ -85,20 +85,60 @@ def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
 
 
 def chunk_pages(
-    pages: list[dict], chunk_size: int, overlap: int, game: str = "unmatched"
+    pages: list[dict], chunk_size: int, overlap: int, game: str
 ) -> list[DocumentChunk]:
     """
     Chunk a list of pages into DocumentChunk objects.
+    
+    Delegates to game-specific chunking if available, otherwise uses generic chunking.
     
     Args:
         pages: List of page dicts with keys: source_name, page_number, text
         chunk_size: Maximum characters per chunk
         overlap: Number of characters to overlap between consecutive chunks
-        game: Game identifier (default: "unmatched")
+        game: Game identifier
         
     Returns:
         List of DocumentChunk objects with proper IDs and metadata
     """
+    # Try to delegate to game-specific chunking
+    try:
+        # Dynamic import: ingestion.games.{game}.chunking.process_{game}_page
+        game_module_name = f"ingestion.games.{game}.chunking"
+        process_func_name = f"process_{game}_page"
+        
+        game_chunking_module = __import__(game_module_name, fromlist=[process_func_name])
+        process_page_func = getattr(game_chunking_module, process_func_name)
+        
+        # Use game-specific chunking
+        all_chunks = []
+        for index_in_pages, page in enumerate(pages):
+            page_chunks = process_page_func(page, index_in_pages, chunk_size, overlap, game)
+            all_chunks.extend(page_chunks)
+        
+        # Duplicate ID guard: check for collisions before returning
+        ids = [c.id for c in all_chunks]
+        if len(ids) != len(set(ids)):
+            # Find duplicates
+            seen = set()
+            duplicates = []
+            for id_val in ids:
+                if id_val in seen:
+                    if id_val not in duplicates:
+                        duplicates.append(id_val)
+                else:
+                    seen.add(id_val)
+            raise ValueError(
+                f"Duplicate chunk IDs detected! Found {len(duplicates)} duplicate ID(s). "
+                f"First few duplicates: {duplicates[:5]}"
+            )
+        
+        return all_chunks
+    except (ImportError, AttributeError):
+        # Fall back to generic chunking if game-specific chunking is not available
+        pass
+    
+    # Generic chunking for other games
     all_chunks = []
     
     for index_in_pages, page in enumerate(pages):
@@ -106,29 +146,11 @@ def chunk_pages(
         page_number = page["page_number"]
         text = page["text"]
         
-        # Determine if this is a UMDB page (ONLY check source_name prefix)
-        is_umdb = str(source_name).startswith("UMDB ")
-        
-        # Extract page_key based on page type
-        if is_umdb:
-            # Extract stable page_key from the first line of page text
-            first_line = text.split("\n")[0] if text else ""
-            # Look for pattern: [UMDB_CARD id=umdb:card:<slug> slug=...] or [UMDB_SET id=umdb:set:<slug> slug=...]
-            match = re.search(r'id=([^\s\]]+)', first_line)
-            if match:
-                page_key = f"umdb:{match.group(1)}"
-            else:
-                # Fallback if parsing fails
-                page_key = f"umdb:{source_name}:idx:{index_in_pages}"
-        else:
-            page_key = f"pdf:{source_name}:{page_number}"
+        # Extract page_key for generic pages
+        page_key = f"pdf:{source_name}:{page_number}"
         
         # Chunk the page text
-        if is_umdb:
-            # For UMDB pages, each page becomes exactly one chunk (no splitting, no overlap)
-            text_chunks = [text] if text and text.strip() else []
-        else:
-            text_chunks = chunk_text(text, chunk_size, overlap)
+        text_chunks = chunk_text(text, chunk_size, overlap)
         
         # Create DocumentChunk for each text chunk
         for chunk_index, chunk_text_content in enumerate(text_chunks):
@@ -137,65 +159,13 @@ def chunk_pages(
             chunk_id = "chunk_" + hashlib.sha1(base.encode("utf-8")).hexdigest()[:12]
             
             metadata = {
-                "source_type": "umdb" if is_umdb else "pdf",
+                "source_type": "pdf",
                 "source_name": source_name,
                 "page": page_number,
                 "chunk_index": chunk_index,
                 "game": game,
                 "page_key": page_key,  # Include for debugging
             }
-            
-            # Extract additional metadata for UMDB cards and sets
-            if is_umdb and chunk_text_content:
-                # Check if this is a card or set by looking at the header
-                first_line = chunk_text_content.split("\n")[0] if chunk_text_content else ""
-                is_card = "UMDB_CARD" in first_line
-                is_set = "UMDB_SET" in first_line
-                
-                if is_card:
-                    metadata["entity_type"] = "card"
-                    
-                    # Extract card_slug from header: [UMDB_CARD id=umdb:card:<slug> slug=<slug>]
-                    card_slug_match = re.search(r'slug=([^\s\]]+)', first_line)
-                    if card_slug_match:
-                        metadata["card_slug"] = card_slug_match.group(1)
-                    
-                    # Extract card_title from "Title:" line
-                    for line in chunk_text_content.split("\n"):
-                        title_match = re.search(r'^Title:\s*(.+)$', line)
-                        if title_match:
-                            metadata["card_title"] = title_match.group(1).strip()
-                            break
-                    
-                    # Extract deck_slugs from Deck/Hero: lines containing (slug=...)
-                    deck_slugs = []
-                    for line in chunk_text_content.split("\n"):
-                        # Look for Deck/Hero: lines with slug= in parentheses
-                        deck_match = re.search(r'Deck/Hero:.*?\(slug=([^\)]+)\)', line, re.IGNORECASE)
-                        if deck_match:
-                            deck_slug = deck_match.group(1).strip()
-                            if deck_slug and deck_slug not in deck_slugs:
-                                deck_slugs.append(deck_slug)
-                    
-                    # Store deck_slugs as JSON string (Chroma may drop list metadata)
-                    # Retrieval code handles both JSON strings and lists
-                    if deck_slugs:
-                        metadata["deck_slugs"] = json.dumps(deck_slugs, ensure_ascii=False)
-                
-                elif is_set:
-                    metadata["entity_type"] = "set"
-                    
-                    # Extract set_slug from header: [UMDB_SET id=umdb:set:<slug> slug=<slug>]
-                    set_slug_match = re.search(r'slug=([^\s\]]+)', first_line)
-                    if set_slug_match:
-                        metadata["set_slug"] = set_slug_match.group(1)
-                    
-                    # Extract set_title from "Set:" line
-                    for line in chunk_text_content.split("\n"):
-                        set_title_match = re.search(r'^Set:\s*(.+)$', line)
-                        if set_title_match:
-                            metadata["set_title"] = set_title_match.group(1).strip()
-                            break
             
             chunk = DocumentChunk(
                 id=chunk_id,
@@ -225,27 +195,3 @@ def chunk_pages(
     return all_chunks
 
 
-if __name__ == "__main__":
-    # Smoke test for chunking functionality
-    from ingestion.settings import CHUNK_OVERLAP, CHUNK_SIZE, RAW_UNMATCHED_DIR
-    from ingestion.sources.pdf_rules import load_all_rule_pdfs
-    
-    print(f"Loading first 2 pages from PDFs in: {RAW_UNMATCHED_DIR}")
-    all_pages = load_all_rule_pdfs(RAW_UNMATCHED_DIR)
-    
-    # Take only first 2 pages
-    first_two_pages = all_pages[:2]
-    print(f"Using {len(first_two_pages)} page(s) for chunking test")
-    
-    print(f"\nChunking with CHUNK_SIZE={CHUNK_SIZE}, CHUNK_OVERLAP={CHUNK_OVERLAP}")
-    chunks = chunk_pages(first_two_pages, CHUNK_SIZE, CHUNK_OVERLAP)
-    
-    print(f"\nTotal chunks created: {len(chunks)}")
-    
-    # Show first 3 chunks
-    print("\nFirst 3 chunks:")
-    for i, chunk in enumerate(chunks[:3], 1):
-        print(f"\n--- Chunk {i} ---")
-        print(f"ID: {chunk.id}")
-        print(f"Metadata: {chunk.metadata}")
-        print(f"Text (first 200 chars): {chunk.text[:200]}...")

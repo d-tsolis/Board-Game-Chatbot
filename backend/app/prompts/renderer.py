@@ -7,6 +7,7 @@ from typing import List
 from backend.app.schemas import Citation
 from backend.app.storage.vector_store import RetrievedChunk
 from backend.app.utils import normalize_game_id
+from backend.app.games.registry import get_adapter
 
 
 # Get the templates directory
@@ -63,11 +64,9 @@ def render_system_prompt(game: str, chunks: List[RetrievedChunk], citations: lis
     # Defensively normalize game (should already be normalized, but ensure consistency)
     normalized_game = normalize_game_id(game)
     
-    # Select template based on game
-    if normalized_game == "unmatched":
-        template_path = "unmatched/full_prompt.j2"
-    else:
-        template_path = "base/full_prompt.j2"
+    # Get adapter and determine template path
+    adapter = get_adapter(normalized_game)
+    template_path = adapter.get_prompt_template(normalized_game)
     
     template = _env.get_template(template_path)
     return template.render(chunks=chunks, citations=citations)

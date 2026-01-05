@@ -1,7 +1,7 @@
 """Generic retrieval engine for executing retrieval plans."""
 
 import logging
-from typing import List
+from typing import List, cast
 
 from backend.app.providers.embedding_provider import EmbeddingProvider
 from backend.app.storage.vector_store import VectorStore, RetrievedChunk
@@ -65,24 +65,49 @@ class RetrievalEngine:
             
             all_chunks.extend(chunks)
         
+        # Get game from first query (all queries should have same game)
+        game = plan.queries[0].game if plan.queries else None
+        
         # Apply post-filter if specified
         if plan.post_filter:
-            all_chunks = self._apply_post_filter(
-                all_chunks,
-                plan.post_filter,
-                deck_slug=plan.deck_slug
-            )
+            # Delegate to Unmatched adapter for Unmatched-specific post-filtering
+            if game == "unmatched":
+                from backend.app.games.unmatched.retrieval import apply_post_filter
+                all_chunks = apply_post_filter(
+                    all_chunks,
+                    plan.post_filter,
+                    deck_slug=plan.deck_slug
+                )
+            else:
+                # Generic post-filtering (if needed for other games in future)
+                all_chunks = self._apply_post_filter(
+                    all_chunks,
+                    plan.post_filter,
+                    deck_slug=plan.deck_slug
+                )
         
         # Handle empty results
         if not all_chunks:
             return [], []
         
         # Apply ordering preferences
-        ordered_chunks = self._apply_ordering(
-            all_chunks,
-            plan.ordering_preference,
-            plan.deck_slug
-        )
+        # Delegate to Unmatched adapter for Unmatched-specific ordering
+        if game == "unmatched" and plan.ordering_preference in ("prefer_umdb", "prefer_pdf", "deck_match_first"):
+            from backend.app.games.unmatched.retrieval import apply_ordering_unmatched
+            from backend.app.games.unmatched.types import UnmatchedOrderingPreference
+            # Type cast is safe here because we've checked the value is one of the Unmatched ordering preferences
+            ordered_chunks = apply_ordering_unmatched(
+                all_chunks,
+                cast(UnmatchedOrderingPreference, plan.ordering_preference),
+                plan.deck_slug
+            )
+        else:
+            # Generic ordering (or "none")
+            ordered_chunks = self._apply_ordering(
+                all_chunks,
+                plan.ordering_preference,
+                plan.deck_slug
+            )
         
         # Filter by game and build citations
         filtered_chunks = []
@@ -143,47 +168,22 @@ class RetrievalEngine:
         deck_slug: str | None = None,
     ) -> List[RetrievedChunk]:
         """
-        Apply post-query filtering to chunks based on RetrievalPlan.post_filter.
+        Apply generic post-query filtering to chunks based on RetrievalPlan.post_filter.
         
-        Generic implementation that filters by metadata fields only.
+        This is a generic implementation for non-Unmatched games.
+        Unmatched-specific filtering (entity_type, deck_slugs) is handled by the adapter.
         
         Args:
             chunks: List of RetrievedChunk objects
             post_filter: Post-filter specification from RetrievalPlan
-            deck_slug: Optional deck slug for deck_slugs filtering
+            deck_slug: Optional deck slug (not used in generic implementation)
             
         Returns:
             Filtered list of chunks
         """
-        import json
-        
-        filtered = []
-        
-        for chunk in chunks:
-            # Filter by entity_type if specified
-            if "entity_type" in post_filter:
-                entity_type = chunk.metadata.get("entity_type")
-                if entity_type != post_filter["entity_type"]:
-                    continue
-            
-            # Filter by deck_slugs if specified
-            if "deck_slugs" in post_filter and deck_slug:
-                deck_slugs = chunk.metadata.get("deck_slugs", [])
-                # deck_slugs can be a list or a string (Chroma may serialize lists as strings)
-                if isinstance(deck_slugs, str):
-                    # Try to parse as JSON list if it's a string representation
-                    try:
-                        deck_slugs = json.loads(deck_slugs)
-                    except (json.JSONDecodeError, ValueError):
-                        # If parsing fails, treat as single value or empty
-                        deck_slugs = [deck_slugs] if deck_slugs else []
-                
-                if not (isinstance(deck_slugs, list) and deck_slug in deck_slugs):
-                    continue
-            
-            filtered.append(chunk)
-        
-        return filtered
+        # Generic implementation: no filtering for non-Unmatched games
+        # (Can be extended for other games in the future)
+        return chunks
     
     def _apply_ordering(
         self,
@@ -192,12 +192,15 @@ class RetrievalEngine:
         deck_slug: str | None = None,
     ) -> List[RetrievedChunk]:
         """
-        Apply ordering preference to chunks.
+        Apply generic ordering preference to chunks.
+        
+        This handles only "none" ordering for generic games.
+        Unmatched-specific ordering (prefer_umdb, prefer_pdf, deck_match_first) is handled by the adapter.
         
         Args:
             chunks: List of RetrievedChunk objects
             ordering_preference: Ordering preference from RetrievalPlan
-            deck_slug: Optional deck slug for deck-matching ordering
+            deck_slug: Optional deck slug (not used in generic implementation)
             
         Returns:
             Ordered list of chunks
@@ -205,79 +208,7 @@ class RetrievalEngine:
         if ordering_preference == "none":
             return chunks
         
-        if ordering_preference == "prefer_umdb":
-            # Prefer UMDB chunks first, then PDFs (up to 10)
-            umdb_chunks = []
-            pdf_chunks = []
-            
-            for chunk in chunks:
-                source_type = chunk.metadata.get("source_type", "")
-                source_name = chunk.metadata.get("source_name") or chunk.metadata.get("source") or ""
-                
-                # Check if this is a UMDB chunk
-                is_umdb = (source_type == "umdb") or (str(source_name).startswith("UMDB "))
-                
-                if is_umdb:
-                    umdb_chunks.append(chunk)
-                else:
-                    # Assume non-UMDB are PDFs/rules
-                    pdf_chunks.append(chunk)
-            
-            # Build final ordered list: UMDB chunks first, then up to 10 PDFs
-            return umdb_chunks + pdf_chunks[:10]
-        
-        elif ordering_preference == "prefer_pdf":
-            # Prefer PDF chunks first, then UMDB
-            umdb_chunks = []
-            pdf_chunks = []
-            
-            for chunk in chunks:
-                source_type = chunk.metadata.get("source_type", "")
-                source_name = chunk.metadata.get("source_name") or chunk.metadata.get("source") or ""
-                
-                is_umdb = (source_type == "umdb") or (str(source_name).startswith("UMDB "))
-                
-                if is_umdb:
-                    umdb_chunks.append(chunk)
-                else:
-                    pdf_chunks.append(chunk)
-            
-            return pdf_chunks + umdb_chunks
-        
-        elif ordering_preference == "deck_match_first" and deck_slug:
-            # Deck-scoped: prioritize chunks that match deck_slug in metadata, then others
-            # This uses only metadata fields, no game-specific logic
-            deck_matching_chunks = []
-            non_matching_chunks = []
-            
-            for chunk in chunks:
-                # Check deck_slugs metadata field for deck_slug match
-                deck_slugs = chunk.metadata.get("deck_slugs", [])
-                matches_deck = False
-                
-                # Handle both list and string formats
-                if isinstance(deck_slugs, list):
-                    matches_deck = deck_slug in deck_slugs
-                elif isinstance(deck_slugs, str):
-                    # Simple string matching (for cases where it's a single value)
-                    matches_deck = deck_slug == deck_slugs or deck_slug in deck_slugs.split(",")
-                
-                source_type = chunk.metadata.get("source_type", "")
-                source_name = chunk.metadata.get("source_name") or chunk.metadata.get("source") or ""
-                is_umdb = (source_type == "umdb") or (str(source_name).startswith("UMDB "))
-                
-                if is_umdb and matches_deck:
-                    deck_matching_chunks.append(chunk)
-                else:
-                    non_matching_chunks.append(chunk)
-            
-            # Deck-scoped ordering: prefer deck-matching chunks, but fallback to others if no matches
-            if deck_matching_chunks:
-                return deck_matching_chunks + non_matching_chunks[:10]
-            else:
-                # Fallback to non-matching chunks if present
-                return non_matching_chunks if non_matching_chunks else chunks
-        
-        # Default: return chunks as-is
+        # Default: return chunks as-is for generic games
+        # (Unmatched-specific ordering is handled by adapter)
         return chunks
 

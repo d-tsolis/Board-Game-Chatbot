@@ -320,7 +320,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     
     # Construct cache directory path (repo-relative: data/raw/unmatched/umdb/)
-    _project_root = Path(__file__).parent.parent.parent.resolve()
+    # Note: path calculation updated for new location (ingestion/games/unmatched/)
+    _project_root = Path(__file__).parent.parent.parent.parent.resolve()
     cache_dir = _project_root / "data" / "raw" / "unmatched" / "umdb"
     
     try:

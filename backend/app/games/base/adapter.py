@@ -102,4 +102,16 @@ class BaseGameAdapter:
             Processed AskResponse (default returns response as-is)
         """
         return response
+    
+    def get_prompt_template(self, game: str) -> str:
+        """
+        Get the prompt template path for this game.
+        
+        Args:
+            game: Game identifier (normalized)
+            
+        Returns:
+            Template path relative to templates directory (e.g., "base/full_prompt.j2")
+        """
+        return "base/full_prompt.j2"
 
