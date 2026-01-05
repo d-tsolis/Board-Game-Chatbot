@@ -75,6 +75,15 @@ def upsert_chunks(chunks: List[DocumentChunk], embeddings: List[List[float]]) ->
     documents = [chunk.text for chunk in chunks]
     metadatas = [chunk.metadata for chunk in chunks]
     
+    # Debug log: print metadata keys of first 3 UMDB chunks before insert
+    umdb_chunks_found = 0
+    for i, metadata in enumerate(metadatas):
+        if metadata.get("source_type") == "umdb":
+            umdb_chunks_found += 1
+            if umdb_chunks_found <= 3:
+                metadata_keys = sorted(metadata.keys())
+                logger.debug(f"[UPSERT_DEBUG] UMDB chunk {umdb_chunks_found} metadata keys: {metadata_keys}")
+    
     # Upsert into Chroma
     collection.upsert(
         ids=ids,

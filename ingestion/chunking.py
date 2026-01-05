@@ -1,6 +1,7 @@
 """Text chunking for the ingestion pipeline (MVP)."""
 
 import hashlib
+import json
 import re
 
 from ingestion.models import DocumentChunk
@@ -105,8 +106,8 @@ def chunk_pages(
         page_number = page["page_number"]
         text = page["text"]
         
-        # Determine if this is a UMDB page
-        is_umdb = (page_number == 0) or str(source_name).startswith("UMDB ")
+        # Determine if this is a UMDB page (ONLY check source_name prefix)
+        is_umdb = str(source_name).startswith("UMDB ")
         
         # Extract page_key based on page type
         if is_umdb:
@@ -143,6 +144,58 @@ def chunk_pages(
                 "game": game,
                 "page_key": page_key,  # Include for debugging
             }
+            
+            # Extract additional metadata for UMDB cards and sets
+            if is_umdb and chunk_text_content:
+                # Check if this is a card or set by looking at the header
+                first_line = chunk_text_content.split("\n")[0] if chunk_text_content else ""
+                is_card = "UMDB_CARD" in first_line
+                is_set = "UMDB_SET" in first_line
+                
+                if is_card:
+                    metadata["entity_type"] = "card"
+                    
+                    # Extract card_slug from header: [UMDB_CARD id=umdb:card:<slug> slug=<slug>]
+                    card_slug_match = re.search(r'slug=([^\s\]]+)', first_line)
+                    if card_slug_match:
+                        metadata["card_slug"] = card_slug_match.group(1)
+                    
+                    # Extract card_title from "Title:" line
+                    for line in chunk_text_content.split("\n"):
+                        title_match = re.search(r'^Title:\s*(.+)$', line)
+                        if title_match:
+                            metadata["card_title"] = title_match.group(1).strip()
+                            break
+                    
+                    # Extract deck_slugs from Deck/Hero: lines containing (slug=...)
+                    deck_slugs = []
+                    for line in chunk_text_content.split("\n"):
+                        # Look for Deck/Hero: lines with slug= in parentheses
+                        deck_match = re.search(r'Deck/Hero:.*?\(slug=([^\)]+)\)', line, re.IGNORECASE)
+                        if deck_match:
+                            deck_slug = deck_match.group(1).strip()
+                            if deck_slug and deck_slug not in deck_slugs:
+                                deck_slugs.append(deck_slug)
+                    
+                    # Store deck_slugs as JSON string (Chroma may drop list metadata)
+                    # Retrieval code handles both JSON strings and lists
+                    if deck_slugs:
+                        metadata["deck_slugs"] = json.dumps(deck_slugs, ensure_ascii=False)
+                
+                elif is_set:
+                    metadata["entity_type"] = "set"
+                    
+                    # Extract set_slug from header: [UMDB_SET id=umdb:set:<slug> slug=<slug>]
+                    set_slug_match = re.search(r'slug=([^\s\]]+)', first_line)
+                    if set_slug_match:
+                        metadata["set_slug"] = set_slug_match.group(1)
+                    
+                    # Extract set_title from "Set:" line
+                    for line in chunk_text_content.split("\n"):
+                        set_title_match = re.search(r'^Set:\s*(.+)$', line)
+                        if set_title_match:
+                            metadata["set_title"] = set_title_match.group(1).strip()
+                            break
             
             chunk = DocumentChunk(
                 id=chunk_id,

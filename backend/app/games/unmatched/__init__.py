@@ -1,0 +1,2 @@
+"""Unmatched game adapter."""
+

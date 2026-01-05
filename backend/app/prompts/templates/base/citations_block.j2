@@ -1,0 +1,6 @@
+{%- for citation in citations -%}
+{%- if citation.chunk_id -%}
+- chunk_id: {{ citation.chunk_id }}, source: {{ citation.source }}, page: {{ citation.page }}{% if citation.game %}, game: {{ citation.game }}{% endif %}
+{% endif %}
+{% endfor -%}
+

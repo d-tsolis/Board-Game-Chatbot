@@ -31,4 +31,4 @@ instructor
 # --- Utilities ---
 python-dotenv
 tqdm
-
+jinja2

@@ -12,7 +12,7 @@ from ingestion.embeddings import embed_texts
 from ingestion.settings import CHROMA_DIR, CHUNK_OVERLAP, CHUNK_SIZE, RAW_UNMATCHED_DIR
 from ingestion.sources.pdf_rules import load_all_rule_pdfs
 from ingestion.sources.umdb_stub import load_umdb_pages
-from ingestion.vectorstore import count, reset_collection, upsert_chunks
+from ingestion.vectorstore import count, get_collection, reset_collection, upsert_chunks
 
 # Configure logging
 logging.basicConfig(
@@ -179,6 +179,40 @@ def main():
     # Step 5: Upsert into Chroma
     logger.info(f"\nUpserting {len(chunks)} chunk(s) into Chroma...")
     upsert_chunks(chunks, embeddings)
+    
+    # Step 5.5: Ingestion-time sanity logging for UMDB chunks
+    import json
+    collection = get_collection()
+    umdb_chunks_result = collection.get(where={"source_type": "umdb"}, limit=10000)
+    umdb_total = len(umdb_chunks_result["ids"]) if umdb_chunks_result.get("ids") else 0
+    
+    # Count UMDB chunks with entity_type="card" and deck_slugs containing "medusa" (Python-side filtering)
+    umdb_card_count = 0
+    umdb_medusa_count = 0
+    if umdb_chunks_result.get("metadatas"):
+        for metadata in umdb_chunks_result["metadatas"]:
+            if metadata.get("entity_type") == "card":
+                umdb_card_count += 1
+                
+                # Check if deck_slugs contains "medusa" (handle JSON string format)
+                deck_slugs = metadata.get("deck_slugs")
+                if deck_slugs:
+                    # deck_slugs is stored as JSON string
+                    if isinstance(deck_slugs, str):
+                        try:
+                            deck_slugs_list = json.loads(deck_slugs)
+                        except (json.JSONDecodeError, ValueError):
+                            deck_slugs_list = []
+                    else:
+                        # Fallback: if it's already a list (shouldn't happen but be safe)
+                        deck_slugs_list = deck_slugs if isinstance(deck_slugs, list) else []
+                    
+                    if "medusa" in deck_slugs_list:
+                        umdb_medusa_count += 1
+    
+    logger.info(f"[INGESTION_SANITY] UMDB chunks with source_type='umdb': {umdb_total}")
+    logger.info(f"[INGESTION_SANITY] UMDB chunks with entity_type='card': {umdb_card_count}")
+    logger.info(f"[INGESTION_SANITY] UMDB cards with deck_slugs containing 'medusa': {umdb_medusa_count}")
     
     # Step 6: Print final collection count
     final_count = count()

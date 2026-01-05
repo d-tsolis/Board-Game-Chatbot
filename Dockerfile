@@ -19,6 +19,6 @@ COPY ui/ ./ui/
 # Expose port
 EXPOSE 8000
 
-# Default command
-CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Default command (LOG_LEVEL env var can be overridden in docker-compose.yml)
+CMD sh -c "uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --log-level ${LOG_LEVEL:-info}"
 

@@ -1,0 +1,18 @@
+{%- for chunk in chunks -%}
+{%- set source_name = chunk.metadata.get("source_name", "") -%}
+{%- set source_alt = chunk.metadata.get("source", "") -%}
+{%- set source = source_name if source_name else (source_alt if source_alt else "Unknown") -%}
+{%- set page_raw = chunk.metadata.get("page") -%}
+{%- if page_raw is none -%}
+{%- set page_raw = chunk.metadata.get("page_number") -%}
+{%- endif -%}
+{%- if page_raw is none -%}
+{%- set page = 0 -%}
+{%- else -%}
+{%- set page = page_raw | int -%}
+{%- endif -%}
+Source: {{ source }}, Page: {{ page }}, Chunk: {{ chunk.chunk_id }}
+{{ chunk.text }}
+
+{% endfor -%}
+
