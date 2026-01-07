@@ -10,6 +10,8 @@ if DATABASE_URL is missing, using host=localhost instead of the container hostna
 import os
 from pathlib import Path
 
+import pytest
+
 # Try to load .env file if python-dotenv is available
 try:
     from dotenv import load_dotenv
@@ -39,4 +41,38 @@ if not os.getenv("DATABASE_URL"):
         # Use localhost for local pytest runs (not the container hostname)
         database_url = f"postgresql://{postgres_user}:{postgres_password}@localhost:{postgres_port}/{postgres_db}"
         os.environ["DATABASE_URL"] = database_url
+
+# Check if Postgres is reachable after resolving DATABASE_URL
+_database_url = os.getenv("DATABASE_URL")
+_DATABASE_AVAILABLE = None
+
+if _database_url:
+    try:
+        import psycopg
+        with psycopg.connect(_database_url, connect_timeout=2):
+            pass
+        _DATABASE_AVAILABLE = True
+    except Exception:
+        _DATABASE_AVAILABLE = False
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip DB-dependent tests if Postgres is not reachable."""
+    if _database_url and not _DATABASE_AVAILABLE:
+        # Skip tests that use DATABASE_URL or psycopg.connect
+        skip_marker = pytest.mark.skip(
+            reason="Postgres is not reachable (DATABASE_URL is set but connection failed). "
+                   "Skipping DB-dependent test."
+        )
+        for item in items:
+            # Check if test uses DATABASE_URL or psycopg.connect
+            import inspect
+            try:
+                # Check test function source
+                if hasattr(item, 'function') and item.function:
+                    source = inspect.getsource(item.function)
+                    if 'DATABASE_URL' in source or 'psycopg.connect' in source:
+                        item.add_marker(skip_marker)
+            except Exception:
+                pass
 
