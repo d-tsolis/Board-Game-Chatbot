@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+# Import database URL from backend settings to avoid duplication
+from backend.app.settings import DATABASE_URL
+
 # Resolve PROJECT_ROOT relative to this file (ingestion/settings.py)
 # This file is at ingestion/settings.py, so PROJECT_ROOT is parent directory
 _PROJECT_ROOT = Path(__file__).parent.parent.resolve()
@@ -9,10 +12,6 @@ _PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 # Data directory paths
 DATA_DIR = _PROJECT_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
-CHROMA_DIR = DATA_DIR / "chroma"
-
-# Chroma vector store configuration (MVP)
-CHROMA_COLLECTION_NAME = "board_game_rules_mvp"
 
 # Embedding model configuration (local sentence-transformers)
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"

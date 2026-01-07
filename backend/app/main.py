@@ -11,7 +11,6 @@ from fastapi import FastAPI
 from backend.app.schemas import AskRequest, AskResponse
 from backend.app.controllers.ask_controller import handle_ask
 from backend.app.providers.embedding_provider import EmbeddingProvider
-from backend.app.storage.chroma_vector_store import ChromaVectorStore
 from backend.app.services.retrieval_engine import RetrievalEngine
 from backend.app.services.ask_service import AskService
 from backend.app.logging_config import setup_logging
@@ -28,7 +27,10 @@ async def startup_event():
 
 # Initialize services (dependency injection)
 _embedding_provider = EmbeddingProvider()
-_vector_store = ChromaVectorStore()
+
+# Use Postgres vector store
+from backend.app.storage.postgres_vector_store import PostgresVectorStore
+_vector_store = PostgresVectorStore()
 _retrieval_engine = RetrievalEngine(
     embedding_provider=_embedding_provider,
     vector_store=_vector_store

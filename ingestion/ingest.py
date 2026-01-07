@@ -1,6 +1,6 @@
 """MVP ingestion runner for board game rules chatbot.
 
-Loads game-specific sources, chunks them, embeds, and stores in Chroma vector store.
+Loads game-specific sources, chunks them, embeds, and stores in Postgres vector store.
 """
 
 import argparse
@@ -8,7 +8,7 @@ import logging
 
 from ingestion.chunking import chunk_pages
 from ingestion.embeddings import embed_texts
-from ingestion.settings import CHROMA_DIR, CHUNK_OVERLAP, CHUNK_SIZE
+from ingestion.settings import CHUNK_OVERLAP, CHUNK_SIZE
 from ingestion.vectorstore import count, reset_collection, upsert_chunks
 
 # Configure logging
@@ -72,7 +72,7 @@ def main():
     parser.add_argument(
         "--reset",
         action="store_true",
-        help="Reset the Chroma collection before ingestion",
+        help="Reset the Postgres tables before ingestion",
     )
     parser.add_argument(
         "--limit-pages",
@@ -116,11 +116,6 @@ def main():
         import sys
         args = parser.parse_args(sys.argv[1:])
     
-    # Skip if already ingested (unless dry-run or reset)
-    if not args.dry_run:
-        if not args.reset and CHROMA_DIR.exists() and any(CHROMA_DIR.iterdir()):
-            logger.info(f"Chroma directory already exists and is non-empty at {CHROMA_DIR}. Skipping ingestion (pass --reset to rebuild).")
-            return
     
     # Step 1: Load pages via game adapter
     try:
@@ -168,7 +163,7 @@ def main():
     
     # Step 3: Reset collection if requested
     if args.reset:
-        logger.info("Resetting Chroma collection...")
+        logger.info("Resetting Postgres tables...")
         reset_collection()
     
     # Step 4: Embed chunks
@@ -177,8 +172,8 @@ def main():
     embeddings = embed_texts(chunk_texts)
     logger.info(f"Embedded {len(embeddings)} chunk(s)")
     
-    # Step 5: Upsert into Chroma
-    logger.info(f"\nUpserting {len(chunks)} chunk(s) into Chroma...")
+    # Step 5: Upsert chunks
+    logger.info(f"\nUpserting {len(chunks)} chunk(s) into Postgres...")
     upsert_chunks(chunks, embeddings)
     
     # Step 5.5: Game-specific sanity checks

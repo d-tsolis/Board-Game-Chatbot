@@ -30,7 +30,30 @@ if not OPENAI_API_KEY:
 
 # Optional settings with defaults
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
-CHROMA_DIR = _PROJECT_ROOT / os.getenv("CHROMA_DIR", "data/chroma")
 DEFAULT_GAME = os.getenv("DEFAULT_GAME", "unmatched")
 DEFAULT_TOP_K = int(os.getenv("DEFAULT_TOP_K", "6"))
+
+# Database configuration
+# Prefer DATABASE_URL if set, otherwise construct from POSTGRES_* environment variables
+def _get_database_url() -> str:
+    """Resolve database URL from environment variables.
+    
+    Priority:
+    1. DATABASE_URL if set
+    2. Construct from POSTGRES_* variables
+    """
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        return database_url
+    
+    # Construct from individual POSTGRES_* variables
+    postgres_user = os.getenv("POSTGRES_USER", "postgres")
+    postgres_password = os.getenv("POSTGRES_PASSWORD", "postgres")
+    postgres_host = os.getenv("POSTGRES_HOST", "db")
+    postgres_port = os.getenv("POSTGRES_PORT", "5432")
+    postgres_db = os.getenv("POSTGRES_DB", "boardgame_db")
+    
+    return f"postgresql://{postgres_user}:{postgres_password}@{postgres_host}:{postgres_port}/{postgres_db}"
+
+DATABASE_URL = _get_database_url()
 

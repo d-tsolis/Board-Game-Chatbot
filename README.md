@@ -36,11 +36,9 @@
    This will:
    - Build the Docker images
    - Run ingestion automatically on first startup (fetches UMDB data from the Unmatched API)
-   - Build the vector database (Chroma) locally in `data/chroma/`
+   - Build the vector database in Postgres
    - Start the FastAPI backend service on port 8000
    - Start the Streamlit UI on port 8501
-
-   **Note:** The vector database is built locally and is NOT committed to git. Chroma data is stored in `data/chroma/`.
 
 ### Verify Installation
 
@@ -75,22 +73,21 @@ curl -X POST http://localhost:8000/ask \
   }'
 ```
 
-## Rebuilding the database (optional)
+## Rebuild Procedures
 
-Ingestion runs automatically on first startup. To force a full rebuild when rules or UMDB data change, use one of the following methods:
-
-**Option 1: Use docker compose run with flags**
-
+### Start
 ```bash
-docker compose run --rm ingest python -m ingestion.ingest --reset --refresh-umdb --with-umdb
-docker compose up
+docker compose up --build
 ```
 
-**Option 2: Delete the database directory**
-
+### Rebuild Data
+To rebuild the vector database (e.g., when rules or UMDB data change):
 ```bash
-rm -rf data/chroma
-docker compose up
+docker compose run --rm ingest python -m ingestion.ingest --reset --with-umdb
 ```
 
-The `--reset` flag clears the existing Chroma collection, and `--refresh-umdb` forces a fresh fetch from the Unmatched API.
+### Full Wipe
+To completely remove all containers and volumes (fresh start):
+```bash
+docker compose down -v
+```

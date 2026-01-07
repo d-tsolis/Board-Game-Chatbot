@@ -9,7 +9,8 @@ from typing import Any
 from ingestion.games.unmatched.settings import RAW_UNMATCHED_DIR
 from ingestion.sources.pdf_rules import load_all_rule_pdfs
 from ingestion.games.unmatched.umdb_ingest import load_umdb_pages
-from ingestion.vectorstore import get_collection
+from ingestion.settings import DATABASE_URL
+import psycopg
 
 logger = logging.getLogger(__name__)
 
@@ -105,33 +106,37 @@ def log_sanity_checks() -> None:
     - UMDB chunks with entity_type='card'
     - UMDB cards with deck_slugs containing 'medusa'
     """
-    collection = get_collection()
-    umdb_chunks_result = collection.get(where={"source_type": "umdb"}, limit=10000)
-    umdb_total = len(umdb_chunks_result["ids"]) if umdb_chunks_result.get("ids") else 0
-    
-    # Count UMDB chunks with entity_type="card" and deck_slugs containing "medusa" (Python-side filtering)
-    umdb_card_count = 0
-    umdb_medusa_count = 0
-    if umdb_chunks_result.get("metadatas"):
-        for metadata in umdb_chunks_result["metadatas"]:
-            if metadata.get("entity_type") == "card":
-                umdb_card_count += 1
-                
-                # Check if deck_slugs contains "medusa" (handle JSON string format)
-                deck_slugs = metadata.get("deck_slugs")
-                if deck_slugs:
-                    # deck_slugs is stored as JSON string
-                    if isinstance(deck_slugs, str):
-                        try:
-                            deck_slugs_list = json.loads(deck_slugs)
-                        except (json.JSONDecodeError, ValueError):
-                            deck_slugs_list = []
-                    else:
-                        # Fallback: if it's already a list (shouldn't happen but be safe)
-                        deck_slugs_list = deck_slugs if isinstance(deck_slugs, list) else []
-                    
-                    if "medusa" in deck_slugs_list:
-                        umdb_medusa_count += 1
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            # Count total UMDB chunks (source_type comes from documents table)
+            cur.execute("""
+                SELECT COUNT(*) 
+                FROM chunks c
+                JOIN documents d ON c.doc_id = d.doc_id
+                WHERE d.source_type = 'umdb'
+            """)
+            umdb_total = cur.fetchone()[0]
+            
+            # Count UMDB chunks with entity_type='card'
+            cur.execute("""
+                SELECT COUNT(*) 
+                FROM chunks c
+                JOIN documents d ON c.doc_id = d.doc_id
+                WHERE d.source_type = 'umdb' AND c.entity_type = 'card'
+            """)
+            umdb_card_count = cur.fetchone()[0]
+            
+            # Count UMDB cards with deck_slugs containing 'medusa'
+            # deck_slugs is stored in chunks.meta JSONB field as an array
+            cur.execute("""
+                SELECT COUNT(*) 
+                FROM chunks c
+                JOIN documents d ON c.doc_id = d.doc_id
+                WHERE d.source_type = 'umdb' 
+                  AND c.entity_type = 'card'
+                  AND c.meta->'deck_slugs' @> '"medusa"'::jsonb
+            """)
+            umdb_medusa_count = cur.fetchone()[0]
     
     logger.info(f"[INGESTION_SANITY] UMDB chunks with source_type='umdb': {umdb_total}")
     logger.info(f"[INGESTION_SANITY] UMDB chunks with entity_type='card': {umdb_card_count}")

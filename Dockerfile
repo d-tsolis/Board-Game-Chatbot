@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir -r requirements.docker.txt
 COPY backend/ ./backend/
 COPY ingestion/ ./ingestion/
 COPY ui/ ./ui/
+COPY scripts/ ./scripts/
 
 # Expose port
 EXPOSE 8000

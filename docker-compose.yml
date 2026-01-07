@@ -1,13 +1,33 @@
 version: "3.8"
 
 services:
+  db:
+    image: pgvector/pgvector:pg16
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-boardgame_db}
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   ingest:
     build: .
     env_file:
       - .env
     volumes:
       - ./data:/app/data
-    command: python -m ingestion.ingest --with-umdb
+    command: python scripts/ingest_if_needed.py --with-umdb
+    depends_on:
+      db:
+        condition: service_healthy
 
   api:
     build: .
@@ -23,6 +43,8 @@ services:
     command: uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --log-level info
     restart: unless-stopped
     depends_on:
+      db:
+        condition: service_healthy
       ingest:
         condition: service_completed_successfully
 
@@ -39,3 +61,6 @@ services:
     command: streamlit run ui/streamlit_app.py --server.port=8501 --server.address=0.0.0.0
     depends_on:
       - api
+
+volumes:
+  postgres_data:

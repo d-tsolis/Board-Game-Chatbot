@@ -45,6 +45,7 @@ def build_retrieval_plan(
     
     if use_metadata_enumeration:
         # Metadata enumeration plan: query UMDB by metadata only
+        # Use deck_slug filter which checks c.meta->'deck_slugs' array containment
         logger.info(
             f"[RETRIEVAL_PLAN] Metadata enumeration: game={game!r}, "
             f"deck_slug={requested_deck_slug!r}, is_enumeration={is_enumeration}"
@@ -53,18 +54,15 @@ def build_retrieval_plan(
         return RetrievalPlan(
             queries=[
                 QuerySpec(
-                    where={"source_type": "umdb"},  # Single condition only (Chroma limitation)
+                    where={"source_type": "umdb", "entity_type": "card", "deck_slug": requested_deck_slug},
                     n_results=1000,  # Large enough to get all cards
                     game=game,
                     use_embedding=False,  # Metadata-only query
                 )
             ],
-            ordering_preference="none",  # Will be filtered in post-processing
+            ordering_preference="none",  # Already filtered by deck_slug
             deck_slug=requested_deck_slug,
-            post_filter={
-                "entity_type": "card",
-                "deck_slugs": requested_deck_slug,  # Filter to specific deck
-            },
+            post_filter=None,  # No post-filter needed, already filtered by deck_slug in database
         )
     
     # Standard retrieval plans
@@ -132,7 +130,7 @@ def apply_post_filter(
         # Filter by deck_slugs if specified
         if "deck_slugs" in post_filter and deck_slug:
             deck_slugs = chunk.metadata.get("deck_slugs", [])
-            # deck_slugs can be a list or a string (Chroma may serialize lists as strings)
+            # deck_slugs can be a list or a string (Postgres JSONB stores as array)
             if isinstance(deck_slugs, str):
                 # Try to parse as JSON list if it's a string representation
                 try:
@@ -272,59 +270,22 @@ def execute_metadata_enumeration(
     # Log detected routing
     logger.info(f"[RETRIEVAL_ENUM] routing: game={game!r}, requested_deck_slug={requested_deck_slug!r}, is_enumeration={is_enumeration}")
     
-    # Query by metadata: use ONLY source_type (Chroma supports single condition only)
-    where_clause = {"source_type": "umdb"}  # Single condition only (Chroma limitation)
-    chunks = vector_store.get_by_metadata(
+    # Query by metadata: filter by source_type, entity_type, and deck_slug
+    # PostgresVectorStore supports deck_slug filter which checks c.meta->'deck_slugs' array containment
+    where_clause = {
+        "source_type": "umdb",
+        "entity_type": "card",
+        "deck_slug": requested_deck_slug
+    }
+    deck_chunks = vector_store.get_by_metadata(
         game=game,
         where=where_clause,
         limit=1000  # Large enough to get all cards
     )
     
     # Log after metadata fetch
-    meta_total = len(chunks)
-    logger.info(f"[RETRIEVAL_ENUM] after_metadata_fetch: meta_total={meta_total}, where={where_clause}")
-    
-    # Filter by entity_type="card" in Python (additional filtering not done in Chroma)
-    card_chunks = []
-    for chunk in chunks:
-        entity_type = chunk.metadata.get("entity_type")
-        if entity_type == "card":
-            card_chunks.append(chunk)
-    
-    # Log after filtering to cards
-    cards_only = len(card_chunks)
-    logger.info(f"[RETRIEVAL_ENUM] after_card_filter: cards_only={cards_only}")
-    
-    # Log first 3 card chunks (if any)
-    for i, chunk in enumerate(card_chunks[:3]):
-        chunk_id = chunk.chunk_id
-        metadata_keys = list(chunk.metadata.keys())
-        has_entity_type = "entity_type" in chunk.metadata
-        has_deck_slugs = "deck_slugs" in chunk.metadata
-        deck_slugs = chunk.metadata.get("deck_slugs", None)
-        deck_slugs_type = type(deck_slugs).__name__
-        deck_slugs_preview = str(deck_slugs)[:100] if deck_slugs is not None else "None"
-        logger.info(f"[RETRIEVAL_ENUM] card_chunk_{i+1}: chunk_id={chunk_id}, has_entity_type={has_entity_type}, has_deck_slugs={has_deck_slugs}, deck_slugs_type={deck_slugs_type}, deck_slugs_preview={deck_slugs_preview}")
-    
-    # Filter to ONLY chunks where requested_deck_slug is in deck_slugs metadata
-    deck_chunks = []
-    for chunk in card_chunks:
-        deck_slugs = chunk.metadata.get("deck_slugs", [])
-        # deck_slugs can be a list or a string (Chroma may serialize lists as strings)
-        if isinstance(deck_slugs, str):
-            # Try to parse as JSON list if it's a string representation
-            try:
-                deck_slugs = json.loads(deck_slugs)
-            except (json.JSONDecodeError, ValueError):
-                # If parsing fails, treat as single value or empty
-                deck_slugs = [deck_slugs] if deck_slugs else []
-        
-        if isinstance(deck_slugs, list) and requested_deck_slug in deck_slugs:
-            deck_chunks.append(chunk)
-    
-    # Log after filtering to deck
     deck_only = len(deck_chunks)
-    logger.info(f"[RETRIEVAL_ENUM] after_deck_filter: deck_only={deck_only}")
+    logger.info(f"[RETRIEVAL_ENUM] after_metadata_fetch: deck_only={deck_only}, where={where_clause}")
     
     # Safety fallback: if metadata-based enumeration finds zero chunks, fall back to vector search
     if deck_chunks:

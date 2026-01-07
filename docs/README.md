@@ -3,13 +3,13 @@
 ## MVP Scope
 - FastAPI backend with /ask endpoint
 - Streamlit chat UI
-- RAG: ingest Unmatched PDFs + UMDB text into Chroma
+- RAG: ingest Unmatched PDFs + UMDB text into Postgres
 - Answer generation via OpenAI (gpt-4.1-mini)
 - Structured output via Instructor (Pydantic)
 
 ## Key Decisions
 - Use OpenAI Responses API for generation
-- Store local vector DB in ./chroma_db (persisted)
+- Store vector DB in Postgres with pgvector
 - Do not commit secrets (.env is gitignored)
 
 ## Running

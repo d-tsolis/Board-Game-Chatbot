@@ -5,8 +5,11 @@ are answered from PDF chunks even when a deck slug is detected, rather than hard
 when no deck-matching UMDB chunks are found.
 """
 
+import os
+import pytest
+
 from backend.app.providers.embedding_provider import EmbeddingProvider
-from backend.app.storage.chroma_vector_store import ChromaVectorStore
+from backend.app.storage.postgres_vector_store import PostgresVectorStore
 from backend.app.services.retrieval_engine import RetrievalEngine
 from backend.app.games.registry import get_adapter
 from backend.app.utils import normalize_game_id
@@ -14,9 +17,14 @@ from backend.app.utils import normalize_game_id
 
 def test_regression_deck_intent():
     """Test that rulebook questions are answered even when deck slug is detected."""
+    # Skip if DATABASE_URL not set
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        pytest.skip("DATABASE_URL not set, skipping Postgres test")
+    
     # Initialize services
     embedding_provider = EmbeddingProvider()
-    vector_store = ChromaVectorStore()
+    vector_store = PostgresVectorStore(database_url=database_url)
     retrieval_engine = RetrievalEngine(
         embedding_provider=embedding_provider,
         vector_store=vector_store

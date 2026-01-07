@@ -67,9 +67,12 @@ def test_metadata_enumeration_returns_only_umdb_card_chunks_scoped_to_deck():
         ),
     ]
     
-    # Mock get_by_metadata to return all UMDB chunks
+    # Mock get_by_metadata to return only Medusa card chunks (database filters by deck_slug)
     mock_vector_store.get_by_metadata.return_value = [
-        chunk for chunk in test_chunks if chunk.metadata.get("source_type") == "umdb"
+        chunk for chunk in test_chunks 
+        if chunk.metadata.get("source_type") == "umdb" 
+        and chunk.metadata.get("entity_type") == "card"
+        and chunk.metadata.get("card_slug") in ["medusa-card-1", "medusa-card-2"]
     ]
     
     # Execute metadata enumeration
@@ -89,9 +92,10 @@ def test_metadata_enumeration_returns_only_umdb_card_chunks_scoped_to_deck():
     assert all(chunk.metadata.get("card_slug") in ["medusa-card-1", "medusa-card-2"] for chunk in chunks)
     
     # Verify get_by_metadata was called with correct parameters
+    # Postgres filters by source_type, entity_type, and deck_slug in database query
     mock_vector_store.get_by_metadata.assert_called_once_with(
         game="unmatched",
-        where={"source_type": "umdb"},
+        where={"source_type": "umdb", "entity_type": "card", "deck_slug": "medusa"},
         limit=1000
     )
 

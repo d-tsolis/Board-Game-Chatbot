@@ -105,10 +105,11 @@ def process_unmatched_page(
                         if deck_slug and deck_slug not in deck_slugs:
                             deck_slugs.append(deck_slug)
                 
-                # Store deck_slugs as JSON string (Chroma may drop list metadata)
-                # Retrieval code handles both JSON strings and lists
+                # Store deck_slugs as list (Postgres JSONB stores as array)
                 if deck_slugs:
-                    metadata["deck_slugs"] = json.dumps(deck_slugs, ensure_ascii=False)
+                    metadata["deck_slugs"] = deck_slugs
+                    # Set scope_key to primary deck slug (first in list) for Postgres column filtering
+                    metadata["scope_key"] = deck_slugs[0]
             
             elif is_set:
                 metadata["entity_type"] = "set"

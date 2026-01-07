@@ -6,8 +6,11 @@ Specifically:
 2. Medusa deck discard enumeration still works (deck-scoped questions still work)
 """
 
+import os
+import pytest
+
 from backend.app.providers.embedding_provider import EmbeddingProvider
-from backend.app.storage.chroma_vector_store import ChromaVectorStore
+from backend.app.storage.postgres_vector_store import PostgresVectorStore
 from backend.app.services.retrieval_engine import RetrievalEngine
 from backend.app.services.ask_service import AskService
 from backend.app.schemas import AskRequest
@@ -15,9 +18,14 @@ from backend.app.schemas import AskRequest
 
 def test_shredder_pdf_answer():
     """Test that Shredder question returns PDF citations (not blocked by guardrail)."""
+    # Skip if DATABASE_URL not set
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        pytest.skip("DATABASE_URL not set, skipping Postgres test")
+    
     # Initialize services
     embedding_provider = EmbeddingProvider()
-    vector_store = ChromaVectorStore()
+    vector_store = PostgresVectorStore(database_url=database_url)
     retrieval_engine = RetrievalEngine(
         embedding_provider=embedding_provider,
         vector_store=vector_store
@@ -45,9 +53,14 @@ def test_shredder_pdf_answer():
 
 def test_medusa_deck_enumeration():
     """Test that Medusa deck discard enumeration still works (deck-scoped questions)."""
+    # Skip if DATABASE_URL not set
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        pytest.skip("DATABASE_URL not set, skipping Postgres test")
+    
     # Initialize services
     embedding_provider = EmbeddingProvider()
-    vector_store = ChromaVectorStore()
+    vector_store = PostgresVectorStore(database_url=database_url)
     retrieval_engine = RetrievalEngine(
         embedding_provider=embedding_provider,
         vector_store=vector_store

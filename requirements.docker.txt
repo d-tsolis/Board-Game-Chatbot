@@ -16,8 +16,8 @@ streamlit
 requests
 
 # --- RAG / Vector DB ---
-chromadb
 sentence-transformers
+psycopg[binary]
 
 # --- Document ingestion ---
 pypdf

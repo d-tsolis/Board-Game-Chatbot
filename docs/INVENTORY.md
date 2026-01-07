@@ -5,11 +5,10 @@
 - Streamlit UI exists at `ui/streamlit_app.py`
 - Core is game-agnostic; Unmatched logic isolated under `backend/app/games/unmatched/`
 - Fixed regression: Unmatched PDF/FAQ rules questions no longer get blocked by deck guardrails
-- Current vector store is Chroma; Postgres+pgvector is next
+- Current vector store is Postgres+pgvector
 - Adapter architecture: game-specific logic routed through adapters
 - Deck intent gating: `deck_slug` alone doesn't trigger deck-scoped filtering; requires `deck_intent=True`
 - Deck-scope guardrail validates only UMDB/deck-header chunks; PDF/FAQ chunks bypass validation
-- Chroma limitation: only one metadata condition per query; additional filtering done in Python
 - Pre-LLM gate requires non-empty chunks/citeable ids
 - Post-LLM citation integrity: cited chunk_ids must be in allowed_chunk_ids
 - Testing layout: `tests/core/` and `tests/games/unmatched/` (pending full migration)
@@ -19,7 +18,7 @@
 ### Server Startup
 - **Entrypoint**: `backend/app/main.py` (FastAPI app)
 - **Command**: `uvicorn backend.app.main:app --host 0.0.0.0 --port 8000`
-- **Initialization**: Services initialized at module level: `EmbeddingProvider`, `ChromaVectorStore`, `RetrievalEngine`, `AskService`
+- **Initialization**: Services initialized at module level: `EmbeddingProvider`, `PostgresVectorStore`, `RetrievalEngine`, `AskService`
 - Lazy loading: Embedding model loaded on first use via `ingestion.embeddings.get_model()`
 
 ### /ask Lifecycle (Adapter Architecture)
@@ -61,9 +60,9 @@
    - Enumeration: query with max(top_k, 120), ordering `prefer_umdb`
    - Default: query with top_k, ordering `none`
 
-8. **Storage** → `backend/app/storage/chroma_vector_store.py` → `ChromaVectorStore`:
+8. **Storage** → `backend/app/storage/postgres_vector_store.py` → `PostgresVectorStore`:
    - `query()`: Vector similarity search
-   - `get_by_metadata()`: Metadata-based query (single condition only, Chroma limitation)
+   - `get_by_metadata()`: Metadata-based query
 
 9. **Validation Gates**:
    - Pre-LLM: empty chunks/citeable ids → "I don't know"
@@ -86,7 +85,7 @@
 2. **Service** → `AskService` (orchestration), `RetrievalEngine` (generic)
 3. **Game Adapter** → Game-specific logic isolation (`BaseGameAdapter`, `UnmatchedAdapter`)
 4. **Provider** → `EmbeddingProvider` (wraps embedding functionality)
-5. **Storage** → `VectorStore` interface, `ChromaVectorStore` implementation
+5. **Storage** → `VectorStore` interface, `PostgresVectorStore` implementation
 6. **LLM** → OpenAI + Instructor, structured output
 7. **Prompt** → Jinja2 templates (game-specific, adapter chooses template via `get_prompt_template()`)
 
@@ -101,8 +100,8 @@
    - **PDF Loading**: `ingestion/sources/pdf_rules.py` → Generic PDF extraction
    - **Chunking**: `ingestion/chunking.py` → Generic paragraph-aware chunking (delegates to game-specific chunking if available)
    - **Embedding**: `ingestion/embeddings.py` → `sentence-transformers/all-MiniLM-L6-v2`
-   - **Vector Store**: `ingestion/vectorstore.py` → Chroma client/collection management
-   - **Settings**: `ingestion/settings.py` → Generic configuration (CHROMA_DIR, CHUNK_SIZE, etc.)
+   - **Vector Store**: `ingestion/vectorstore.py` → Postgres vector store management
+   - **Settings**: `ingestion/settings.py` → Generic configuration (CHUNK_SIZE, etc.)
 
 3. **Unmatched-Specific** (`ingestion/games/unmatched/`):
    - **Source Loading**: `ingestion/games/unmatched/ingest.py` → `ingest_sources()` loads PDFs from `data/raw/unmatched/` and optionally UMDB from cache
@@ -114,22 +113,20 @@
 4. **Filesystem Paths**:
    - Raw Unmatched PDFs: `data/raw/unmatched/*.pdf`
    - UMDB cache: `data/raw/unmatched/umdb/`
-   - Chroma DB: `data/chroma/`
 
 ---
 
 ## 2) Storage Touchpoints
 
-### Chroma Vector Store
-- **Collection**: `"board_game_rules_mvp"` (from `ingestion/vectorstore.py`)
-- **Metadata Fields**: `source_type`, `source_name`, `page`, `chunk_index`, `game`, `page_key`, `entity_type` (UMDB only), `deck_slugs` (UMDB only, JSON string array)
-- **Operations**: `get_collection()`, `upsert_chunks()`, `query()`, `get_by_metadata()` (single condition only)
-- **Location**: `data/chroma/` (SQLite DB + binary index files)
+### Postgres Vector Store
+- **Database**: Postgres with pgvector extension
+- **Tables**: `documents` (source-level metadata), `chunks` (chunk-level data with embeddings)
+- **Metadata Fields**: `source_type`, `source_name`, `page`, `chunk_index`, `game`, `page_key`, `entity_type` (UMDB only), `deck_slugs` (UMDB only, JSON array)
+- **Operations**: `upsert_chunks()`, `count()`, `reset_collection()`
 
 ### Filesystem
 - PDFs: `data/raw/unmatched/*.pdf`
 - UMDB cache: `data/raw/unmatched/umdb/`
-- Chroma DB: `data/chroma/`
 
 ---
 
@@ -186,14 +183,14 @@ class AskResponse(BaseModel):
 
 ### Storage
 - `backend/app/storage/vector_store.py` - VectorStore interface
-- `backend/app/storage/chroma_vector_store.py` - Chroma implementation
+- `backend/app/storage/postgres_vector_store.py` - Postgres implementation
 
 ### Ingestion
 - **Generic** (`ingestion/`):
   - `ingestion/ingest.py` - Generic entrypoint/orchestrator
   - `ingestion/chunking.py` - Generic text chunking (delegates to game-specific if available)
   - `ingestion/embeddings.py` - Embedding model
-  - `ingestion/vectorstore.py` - Chroma client/collection
+  - `ingestion/vectorstore.py` - Postgres vector store
   - `ingestion/settings.py` - Generic configuration
   - `ingestion/sources/pdf_rules.py` - Generic PDF loading
 - **Unmatched-Specific** (`ingestion/games/unmatched/`):
@@ -212,10 +209,9 @@ class AskResponse(BaseModel):
 ## 5) Roadmap (Defined Here)
 
 ### Phase 1: Postgres+pgvector Migration
-- Migrate from Chroma to Postgres+pgvector
-- Implement `PostgresVectorStore` implementing `VectorStore` interface
-- Support multiple metadata conditions in queries (remove Chroma limitation)
-- Maintain backward compatibility during migration
+- ✅ Migrated from Chroma to Postgres+pgvector
+- ✅ Implemented `PostgresVectorStore` implementing `VectorStore` interface
+- ✅ Support multiple metadata conditions in queries
 
 ### Phase 2: Enhanced Retrieval
 - Improve metadata filtering capabilities with Postgres

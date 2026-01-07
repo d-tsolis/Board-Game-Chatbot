@@ -69,11 +69,15 @@ def test_ingestion_formatting_and_metadata_extraction():
     assert chunk.metadata["card_slug"] == "test-card-slug"
     assert chunk.metadata["card_title"] == "Test Card Title"
     
-    # Verify deck_slugs metadata (should be JSON string)
+    # Verify deck_slugs metadata (should be a list for Postgres)
     assert "deck_slugs" in chunk.metadata
-    deck_slugs_json = chunk.metadata["deck_slugs"]
-    assert isinstance(deck_slugs_json, str)
-    deck_slugs = json.loads(deck_slugs_json)
+    deck_slugs_value = chunk.metadata["deck_slugs"]
+    # Handle both list and JSON string (for backward compatibility)
+    if isinstance(deck_slugs_value, str):
+        deck_slugs = json.loads(deck_slugs_value)
+    else:
+        deck_slugs = deck_slugs_value
+    assert isinstance(deck_slugs, list)
     assert deck_slugs == ["medusa"]
     
     # Verify chunk text contains formatted content

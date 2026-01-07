@@ -39,18 +39,17 @@ def test_medusa_deck_enumeration_produces_metadata_plan():
     
     # Should be metadata-only query (no embedding)
     assert query.use_embedding is False
-    assert query.where == {"source_type": "umdb"}
+    # Database filters by source_type, entity_type, and deck_slug
+    assert query.where == {"source_type": "umdb", "entity_type": "card", "deck_slug": "medusa"}
     assert query.n_results == 1000  # Large enough to get all cards
     assert query.game == normalized_game
     
-    # Should have post_filter for entity_type and deck_slug
-    assert plan.post_filter is not None
-    assert plan.post_filter.get("entity_type") == "card"
-    assert plan.post_filter.get("deck_slugs") == "medusa"
+    # No post_filter needed since filtering happens in database query
+    assert plan.post_filter is None
     
     # Should have deck_slug set
     assert plan.deck_slug == "medusa"
     
-    # Ordering preference should be "none" for metadata enumeration (filtered in post-processing)
+    # Ordering preference should be "none" for metadata enumeration (already filtered in database)
     assert plan.ordering_preference == "none"
 
