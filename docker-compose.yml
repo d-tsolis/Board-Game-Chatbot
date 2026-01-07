@@ -38,6 +38,10 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-}
+      - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}
+      - LANGFUSE_HOST=${LANGFUSE_HOST:-}
+      - LANGFUSE_LOG_CONTENT=${LANGFUSE_LOG_CONTENT:-false}
     volumes:
       - ./data:/app/data
     command: uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --log-level info

@@ -24,3 +24,6 @@ instructor
 python-dotenv
 tqdm
 jinja2
+
+# --- Observability ---
+langfuse

@@ -91,3 +91,46 @@ To completely remove all containers and volumes (fresh start):
 ```bash
 docker compose down -v
 ```
+
+## Observability (Langfuse)
+
+The application supports optional observability and tracing via [Langfuse](https://langfuse.com/). When configured, Langfuse captures traces and spans for each `/ask` request, including:
+
+- Request routing decisions
+- Retrieval plan execution
+- LLM calls with token usage
+- Prompt rendering metadata
+- Response validation and post-processing
+
+### Setup Steps
+
+1. **Create a Langfuse account** (if you don't have one)
+   - Sign up at https://cloud.langfuse.com/ or deploy self-hosted
+   - Create a new project and obtain your API keys
+
+2. **Configure environment variables**
+   
+   Edit your `.env` file and add:
+   ```bash
+   LANGFUSE_PUBLIC_KEY=pk-...
+   LANGFUSE_SECRET_KEY=sk-...
+   LANGFUSE_HOST=https://cloud.langfuse.com  # Optional: defaults to cloud.langfuse.com
+   LANGFUSE_LOG_CONTENT=false  # Set to 'true' to log prompt/response content (not recommended)
+   ```
+
+3. **Restart the API service**
+   ```bash
+   docker compose restart api
+   ```
+
+### Safety Notes
+
+- **No-op by default**: If Langfuse credentials are not configured, the application operates in no-op mode with zero performance impact
+- **No sensitive data logged**: By default, the system does NOT log:
+  - Full prompt content
+  - Full LLM responses
+  - API keys or secrets
+  - Full chunk text content
+- **Content logging**: Setting `LANGFUSE_LOG_CONTENT=true` enables logging of prompt and response content. Use with caution in production environments
+- **Metadata only**: The default configuration logs only metadata (model names, token counts, chunk IDs, routing decisions) for debugging and monitoring
+- **Request IDs**: Each request includes an `X-Request-Id` header for correlation across services

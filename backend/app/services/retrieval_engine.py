@@ -1,13 +1,14 @@
 """Generic retrieval engine for executing retrieval plans."""
 
 import logging
-from typing import List, cast
+from typing import List, cast, Optional, Any
 
 from backend.app.providers.embedding_provider import EmbeddingProvider
 from backend.app.storage.vector_store import VectorStore, RetrievedChunk
 from backend.app.schemas import Citation
 from backend.app.games.base.types import QuerySpec, RetrievalPlan
 from backend.app.utils import normalize_game_id
+from backend.app.observability.langfuse_client import truncate_ids
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,7 @@ class RetrievalEngine:
         self,
         plan: RetrievalPlan,
         question: str,
+        trace_ctx: Optional[Any] = None,
     ) -> tuple[List[RetrievedChunk], list[Citation]]:
         """
         Execute a retrieval plan and return chunks with citations.
@@ -37,6 +39,7 @@ class RetrievalEngine:
         Args:
             plan: RetrievalPlan specifying queries and ordering preferences
             question: The user's question (for embedding generation)
+            trace_ctx: Optional trace context for observability (should be passed when called inside a span)
             
         Returns:
             Tuple of (chunks, citations) where:
@@ -44,9 +47,12 @@ class RetrievalEngine:
             - citations: Deduplicated list of Citation objects (unique by chunk_id)
         """
         all_chunks = []
+        query_metadata_list = []
         
         # Execute all queries in the plan
         for query_spec in plan.queries:
+            query_chunk_ids = []
+            
             if query_spec.use_embedding:
                 # Embedding-based query
                 query_embedding = self.embedding_provider.embed_query(question)
@@ -55,6 +61,7 @@ class RetrievalEngine:
                     n_results=query_spec.n_results,
                     game=query_spec.game
                 )
+                query_type = "embedding"
             else:
                 # Metadata-only query
                 chunks = self.vector_store.get_by_metadata(
@@ -62,6 +69,39 @@ class RetrievalEngine:
                     where=query_spec.where or {},
                     limit=query_spec.n_results
                 )
+                query_type = "metadata"
+            
+            # Collect chunk IDs for this query
+            for chunk in chunks:
+                if chunk.chunk_id:
+                    query_chunk_ids.append(chunk.chunk_id)
+            
+            # Truncate chunk IDs for metadata
+            truncated_chunk_ids = truncate_ids(query_chunk_ids, max_length=50)
+            
+            # Build filters summary (strings/ints/bools only, no complex objects)
+            filters_summary = {}
+            if query_spec.where:
+                # Summarize filter keys and values as simple types only
+                for k, v in query_spec.where.items():
+                    if isinstance(v, (str, int, float, bool)):
+                        filters_summary[str(k)] = v
+                    elif isinstance(v, list):
+                        # Convert list items to simple types
+                        filters_summary[str(k)] = [str(item) if not isinstance(item, (str, int, float, bool)) else item for item in v]
+                    else:
+                        # For complex types, just store the type name
+                        filters_summary[str(k)] = type(v).__name__
+            
+            # Store query metadata (already JSON-serializable)
+            query_metadata = {
+                "query_type": query_type,
+                "filters_summary": filters_summary,
+                "top_k": query_spec.n_results,
+                "chunk_ids": truncated_chunk_ids,  # Already a list, truncated
+                "chunks_returned": len(chunks),
+            }
+            query_metadata_list.append(query_metadata)
             
             all_chunks.extend(chunks)
         
@@ -158,6 +198,9 @@ class RetrievalEngine:
             f"[RETRIEVAL_ENGINE] After execution: chunks_count={chunks_count}, "
             f"citations_count={citations_count}, ordering={plan.ordering_preference}"
         )
+        
+        # Note: Span metadata updates should be done by the caller inside the span block
+        # This method does not set span metadata to ensure updates happen only inside span contexts
         
         return filtered_chunks, citations
     

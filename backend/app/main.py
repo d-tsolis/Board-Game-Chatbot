@@ -5,8 +5,9 @@ Run with:
 """
 
 import logging
+import uuid
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 
 from backend.app.schemas import AskRequest, AskResponse
 from backend.app.controllers.ask_controller import handle_ask
@@ -45,14 +46,17 @@ def health_check():
 
 
 @app.post("/ask")
-def ask_question(request: AskRequest) -> AskResponse:
+def ask_question(request: AskRequest, response: Response) -> AskResponse:
     """
     Answer a question using RAG retrieval and LLM generation.
     
     Args:
         request: AskRequest containing question, optional game, and top_k
+        response: FastAPI Response object for setting headers
         
     Returns:
         AskResponse with answer, citations, and metadata
     """
-    return handle_ask(request, _ask_service)
+    request_id = str(uuid.uuid4())
+    response.headers["X-Request-Id"] = request_id
+    return handle_ask(request, _ask_service, request_id)
