@@ -1,4 +1,31 @@
-# Board-Game-Chatbot
+# Board Game Rules Assistant
+
+Ask a rules question about a board game and get an answer with citations to the rulebook, FAQ or card data it came from. The first supported game is [Unmatched](https://restorationgames.com/unmatched/). Game-specific logic sits behind an adapter, so adding a game doesn't change the core pipeline.
+
+## How it works
+
+1. **Ingestion**: the rulebook and rulings PDFs, plus card data from the UMDB API, are chunked, embedded locally with sentence-transformers (`all-MiniLM-L6-v2`) and stored in PostgreSQL with pgvector.
+2. **Routing**: the game's adapter reads the question (which deck it's about, whether it asks for a list or a total) and builds a retrieval plan.
+3. **Retrieval**: vector search over pgvector, scoped to one deck when the question is about that deck.
+4. **Answer**: the prompt is rendered from Jinja templates and sent to OpenAI. Instructor returns a structured answer that lists the chunks it cites.
+5. **Checks**: with no relevant chunks the assistant says it doesn't know. Every cited chunk must be one that was retrieved, and deck guardrails reject chunks from another deck.
+
+When Langfuse keys are set, every step is traced (see [Observability](#observability-langfuse)).
+
+## Tech stack
+
+Python, FastAPI, Streamlit, PostgreSQL + pgvector, sentence-transformers, OpenAI + Instructor (Pydantic), Jinja2, Langfuse, Docker Compose, pytest.
+
+## Project layout
+
+```
+backend/app/         FastAPI app: controllers, services, prompts (Jinja), storage (pgvector), observability
+backend/app/games/   one adapter per game (routing, retrieval plan, guardrails, post-processing)
+ingestion/           PDF and UMDB ingestion, chunking, embeddings
+ui/streamlit_app.py  chat UI
+tests/               core tests and per-game tests
+docs/INVENTORY.md    detailed map of the /ask request path
+```
 
 ## Quickstart
 
@@ -13,7 +40,7 @@
 
 1. **Clone the repository**
    ```bash
-   git clone <repository-url>
+   git clone https://github.com/jimen7/Board-Game-Chatbot.git
    cd Board-Game-Chatbot
    ```
 
@@ -72,6 +99,15 @@ curl -X POST http://localhost:8000/ask \
     "top_k": 30
   }'
 ```
+
+## Running tests
+
+```bash
+pip install -r requirements.txt pytest
+pytest
+```
+
+The PostgreSQL integration tests run when the database is reachable (for example after `docker compose up db`) and are skipped otherwise.
 
 ## Rebuild Procedures
 

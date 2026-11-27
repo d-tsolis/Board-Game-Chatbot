@@ -8,11 +8,11 @@
 - Structured output via Instructor (Pydantic)
 
 ## Key Decisions
-- Use OpenAI Responses API for generation
+- Use OpenAI Chat Completions through Instructor for structured answers
 - Store vector DB in Postgres with pgvector
 - Do not commit secrets (.env is gitignored)
 
 ## Running
-- Ingest: python ingestion/ingest.py
-- Backend: uvicorn backend.main:app --reload --port 8000
-- Frontend: streamlit run frontend/app.py
+- Ingest: python -m ingestion.ingest --with-umdb
+- Backend: uvicorn backend.app.main:app --reload --port 8000
+- Frontend: streamlit run ui/streamlit_app.py
